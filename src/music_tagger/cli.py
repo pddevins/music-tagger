@@ -99,7 +99,7 @@ def cmd_run(a):
         failed = {}
         if r["cue"]["split"]:
             from .cue import split_all
-            failed = split_all(root, r["cue"], _archive_dir(r, a.state))["failed"]
+            failed = split_all(root, r["cue"], _archive_dir(r, a.state), registry=cue_registry)["failed"]
             for rel, why in failed.items():
                 review.append({"folder": os.path.join(root, rel), "why": [why]})
         todo = []
@@ -113,7 +113,9 @@ def cmd_run(a):
         scan(root, scan_path, a.state, todo, not a.no_fingerprint, not a.no_lastfm, r["album_overrides"])
         if not os.path.exists(scan_path):
             return
-        p = plan(r, scan_path, root, dest)
+        root_abs = os.path.abspath(root)
+        cue_dirs = {os.path.relpath(k, root_abs) for k in cue_registry if k.startswith(root_abs + os.sep)}
+        p = plan(r, scan_path, root, dest, cue_dirs)
         name = key_prefix.strip(":") or "library"
         json.dump(p, open(os.path.join(run_dir, f"plan-{name}.json"), "w"), indent=1)
         write_report(p, os.path.join(run_dir, f"report-{name}"))
@@ -127,6 +129,8 @@ def cmd_run(a):
             if done:
                 stuck = [f for f in al["files"] if f["new_path"] != f["path"] and os.path.exists(f["path"])
                          and os.path.exists(f["new_path"]) and r["files"]["mode"] == "move"]
+                if not stuck:
+                    cue_registry.pop(os.path.join(root_abs, al["dir"]), None)
                 if stuck:
                     review.append({"folder": os.path.join(root, al["dir"]), "why": [
                         f"{len(stuck)} file(s) not filed because the library already has a file with the same name, "
@@ -138,6 +142,8 @@ def cmd_run(a):
                 k = os.path.relpath(target, a.library) if target.startswith(os.path.abspath(a.library)) else key_prefix + al["dir"]
                 sigs[k] = album_signature(audio)
 
+    from .cue import load_registry, save_registry
+    cue_registry = load_registry(a.state)
     purged = []
     if r["cue"]["originals"] == "archive":
         from .cue import purge_archive
@@ -146,6 +152,7 @@ def cmd_run(a):
         process(a.incoming, a.library, "incoming:")
     process(a.library, None, "")
     json.dump(sigs, open(sig_path, "w"), indent=1)
+    save_registry(a.state, cue_registry)
     json.dump(review, open(os.path.join(a.state, "review.json"), "w"), indent=1)
     print(json.dumps({"applied": applied, "needs_review": len(review), "cue_archive_purged": purged}, indent=2))
     for item in review:
@@ -164,8 +171,11 @@ def cmd_split_cue(a):
     cfg = dict(r["cue"])
     if a.delete_originals:
         cfg["originals"] = "delete"
-    res = split_all(a.folder, cfg, _archive_dir(r, a.state), dry_run=a.dry_run, skip=())
+    from .cue import load_registry, save_registry
+    registry = load_registry(a.state)
+    res = split_all(a.folder, cfg, _archive_dir(r, a.state), dry_run=a.dry_run, skip=(), registry=registry)
     if not a.dry_run:
+        save_registry(a.state, registry)
         print(json.dumps(res, indent=2))
     sys.exit(1 if res["failed"] else 0)
 

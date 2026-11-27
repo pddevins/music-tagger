@@ -110,7 +110,7 @@ files:
   # Where cover art comes from, in order: a cover image in the album folder, the Cover Art Archive
   # (this release, then any edition of the album), then the public iTunes Search API.
   art_sources: [folder, coverartarchive, coverartarchive_group, itunes]
-  # Non-audio files that move along with an album.
+  # Non-audio files that move along with an album, plus subfolders (Scans/, Artwork/) holding only these.
   move_extras: [.jpg, .jpeg, .png, .gif, .pdf, .cue, .log]
 
 # Whole-album images: one long audio file plus a .cue sheet (or a CUESHEET tag) that says where each
@@ -130,6 +130,13 @@ cue:
   # Each `run` deletes dated folders older than this many days. null = keep them forever.
   # Only YYYY-MM-DD folders are deleted; anything else in archive_dir is left alone.
   archive_days: null
+  # A cue sheet's titles come from the ripping program, not from you. true = albums `run` split get
+  # MusicBrainz's titles and album name, even with fill_only.
+  prefer_musicbrainz: true
+  # When every split track is within this many seconds of the MusicBrainz release (and the track
+  # counts match), the match counts as high confidence even if the titles were spelled differently.
+  # null = judge split albums like any other.
+  length_tolerance: 5
 
 # `music-tagger mirror SOURCE DEST` keeps a converted copy of the library for devices that can't play
 # your masters (older iPods can't play FLAC). Lossless files are converted, files in copy_formats are

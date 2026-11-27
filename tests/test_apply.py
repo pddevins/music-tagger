@@ -106,3 +106,18 @@ def test_itunes_cover_matching(monkeypatch):
     assert A.itunes_cover("Marcille Wallis", "Celtic Heart", lambda *_: None) == b"ART"
     assert got == ["https://x/right/1200x1200bb.jpg"]
     assert A.itunes_cover("Nobody", "Nothing", lambda *_: None) is None
+
+
+def test_extras_and_artwork_folders_move_with_the_album(tmp_path):
+    from music_tagger.apply import _move_extras
+    src, dst = tmp_path / "in" / "rip", tmp_path / "lib" / "A" / "Album"
+    (src / "Covers").mkdir(parents=True); dst.mkdir(parents=True)
+    (src / "Front.jpg").write_bytes(b"j"); (src / "Covers" / "booklet.jpg").write_bytes(b"j")
+    (src / "Covers" / "notes.pdf").write_bytes(b"p")
+    (src / "Mixed").mkdir(); (src / "Mixed" / "bonus.flac").write_bytes(b"a"); (src / "Mixed" / "x.jpg").write_bytes(b"j")
+    (src / "Empty").mkdir()
+    exts = [".jpg", ".jpeg", ".png", ".gif", ".pdf", ".cue", ".log"]
+    _move_extras(str(src), str(dst), exts, log=lambda *_: None)
+    assert sorted(p.name for p in dst.iterdir()) == ["Covers", "Front.jpg"]
+    assert sorted(p.name for p in (dst / "Covers").iterdir()) == ["booklet.jpg", "notes.pdf"]
+    assert sorted(p.name for p in src.iterdir()) == ["Empty", "Mixed"]     # audio and empty folders stay

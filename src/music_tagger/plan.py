@@ -148,7 +148,19 @@ def render_path(template: str, fields: dict) -> str:
     return os.path.join(*parts)
 
 
-def plan_album(rules: Rules, rec: dict, root: str, taken: set, dest_root: str | None = None) -> dict:
+def lengths_match(files: list, best: dict, tolerance: float) -> bool:
+    """True when every file is mapped to a MusicBrainz track whose length is within `tolerance` seconds."""
+    mapping = best.get("mapping") or {}
+    for f in files:
+        t = mapping.get(f["path"])
+        if not t or t.get("length") is None or f.get("length") is None:
+            return False
+        if abs(float(t["length"]) - float(f["length"])) > tolerance:
+            return False
+    return bool(files)
+
+
+def plan_album(rules: Rules, rec: dict, root: str, taken: set, dest_root: str | None = None, from_cue: bool = False) -> dict:
     files = rec["files"]
     ov = rules.override(rec["dir"])
     if ov.get("as_is"):
@@ -160,6 +172,18 @@ def plan_album(rules: Rules, rec: dict, root: str, taken: set, dest_root: str | 
     notes = []
     if best and best["tracks"] > len(files):
         notes.append(f"partial album: {len(files)} of {best['tracks']} tracks")
+    if from_cue and best:
+        # The titles came from a ripper's cue sheet, not from the user: MusicBrainz's are preferred, and
+        # a cue image's track lengths are the disc's own table of contents, so matching lengths are
+        # strong evidence even when the title spellings differ.
+        cue = rules["cue"]
+        if cue["prefer_musicbrainz"]:
+            fill_only = False
+            notes.append("split from a cue image: titles and album name come from MusicBrainz")
+        tol = cue["length_tolerance"]
+        if conf == "medium" and tol is not None and best["tracks"] == len(files) and lengths_match(files, best, tol):
+            conf = "high"
+            notes.append(f"split from a cue image: every track is within {tol:g} s of MusicBrainz, so counted as high confidence")
     mapping = (best or {}).get("mapping", {})
     pick = (lambda mine, theirs: mine if (fill_only and mine not in EMPTY) else (theirs if theirs not in EMPTY else mine))
     spell = (lambda n: rules.spell(n))
@@ -342,13 +366,15 @@ def plan_as_is(rules: Rules, rec: dict, root: str, taken: set, dest_root, ov) ->
             "notes": [ov.get("why") or "kept as-is by album exception"], "files": out}
 
 
-def plan(rules: Rules, scan_jsonl: str, root: str, dest_root: str | None = None) -> dict:
+def plan(rules: Rules, scan_jsonl: str, root: str, dest_root: str | None = None, cue_dirs=()) -> dict:
+    """cue_dirs: album folders (relative to root) whose tracks were split from a cue image."""
     taken, albums = set(), []
+    cue_dirs = set(cue_dirs or ())
     for line in open(scan_jsonl):
         rec = json.loads(line)
         if rules.override(rec["dir"]).get("skip"):
             continue
-        albums.append(plan_album(rules, rec, root, taken, dest_root))
+        albums.append(plan_album(rules, rec, root, taken, dest_root, from_cue=rec["dir"] in cue_dirs))
     fields = collections.Counter(k for al in albums for f in al["files"] for k in f["changes"])
     summary = {
         "albums": len(albums), "tracks": sum(len(al["files"]) for al in albums),

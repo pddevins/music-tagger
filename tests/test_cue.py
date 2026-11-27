@@ -78,8 +78,12 @@ def test_split_is_sample_exact(tmp_path, codec, extra, bits):
     (album / "Band - Album.cue").write_text(SHEET)
     before = pcm(image)
 
-    res = C.split_all(str(tmp_path / "lib"), R.load(None)["cue"], str(tmp_path / "archive"), log=lambda *_: None)
+    registry = {}
+    res = C.split_all(str(tmp_path / "lib"), R.load(None)["cue"], str(tmp_path / "archive"), log=lambda *_: None, registry=registry)
     assert res == {"split": ["Band - Album"], "failed": {}}
+    assert list(registry) == [str(album)]
+    C.save_registry(str(tmp_path / "state"), {**registry, "/gone/folder": "2026-01-01"})
+    assert list(C.load_registry(str(tmp_path / "state"))) == [str(album)]
     names = sorted(os.listdir(album))
     assert names == ["01 - One.flac", "02 - Two- Part-II.flac", "03 - Three.flac"]
     assert b"".join(pcm(album / n) for n in names) == before
@@ -157,6 +161,9 @@ def test_rules_validate_cue_options():
     assert R.load(None)["cue"]["split"] is True
     with pytest.raises(R.RulesError):
         R.Rules(dict(R.load(None).cfg, cue={"split": True, "name_template": "x", "originals": "keep", "archive_dir": None, "archive_days": None}))
+    for bad in ("3", -1, True):
+        with pytest.raises(R.RulesError):
+            R.Rules(dict(R.load(None).cfg, cue=dict(R.load(None)["cue"], length_tolerance=bad)))
     for bad in (0, -5, "30", True, 1.5):
         with pytest.raises(R.RulesError):
             R.Rules(dict(R.load(None).cfg, cue=dict(R.load(None)["cue"], archive_days=bad)))
@@ -172,7 +179,7 @@ def test_run_flags_files_that_clash_with_the_library(tmp_path, monkeypatch, caps
     (lib / "Band/Album/01 One.flac").write_bytes(b"old")
     (inc / "rip/01 - One.flac").write_bytes(b"new")
     monkeypatch.setattr(S, "scan", lambda root, out, *a, **k: open(out, "w").write("{}\n"))
-    def fake_plan(rules, scan_path, root, dest):
+    def fake_plan(rules, scan_path, root, dest, cue_dirs=()):
         if dest is None:
             return {"root": root, "albums": [], "summary": {}}
         src = os.path.join(root, "rip/01 - One.flac")

@@ -190,13 +190,29 @@ def apply_plan(plan: dict, rules, log_path: str, only_dirs=None, auto_only=False
     return stats
 
 
+def _only_extras(folder: str, exts) -> bool:
+    """True if a folder (such as Scans/ or Artwork/) holds at least one file and nothing but extras."""
+    found = False
+    for dp, _, fns in os.walk(folder):
+        for fn in fns:
+            if os.path.splitext(fn)[1].lower() not in exts:
+                return False
+            found = True
+    return found
+
+
 def _move_extras(src: str, dst: str, exts, log):
-    """Bring cover images, booklets, cue sheets along; remove the old folder if it's empty."""
+    """Bring cover images, booklets, cue sheets (and subfolders of only those, such as Scans/) along;
+    remove the old folder if it's empty."""
     if not os.path.isdir(src) or not dst or os.path.abspath(src) == os.path.abspath(dst):
         return
     for fn in os.listdir(src):
         p = os.path.join(src, fn)
-        if os.path.isfile(p) and os.path.splitext(fn)[1].lower() in exts and not os.path.exists(os.path.join(dst, fn)):
+        if os.path.exists(os.path.join(dst, fn)):
+            continue
+        if os.path.isfile(p) and os.path.splitext(fn)[1].lower() in exts:
+            shutil.move(p, os.path.join(dst, fn))
+        elif os.path.isdir(p) and not fn.startswith(".") and _only_extras(p, exts):
             shutil.move(p, os.path.join(dst, fn))
     d = src
     while d and os.path.isdir(d) and not os.listdir(d):

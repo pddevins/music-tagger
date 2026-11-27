@@ -279,3 +279,39 @@ def test_item_genre_reads_beets_lists():
     assert item_genre(It(genres=["Rock", "Pop"])) == "Rock; Pop"
     assert item_genre(It(genre="Jazz")) == "Jazz"
     assert item_genre(It()) is None
+
+
+def _cue_album(tmp_path, second_length=223.4):
+    files = [f("/lib/In/Album/1.flac", artist="Puscifer", albumartist="Puscifer", album="'C' Is for", title="Polar Bear", length=242.3),
+             f("/lib/In/Album/2.flac", artist="Puscifer", albumartist="Puscifer", album="'C' Is for",
+               title="The Mission 'M Is for Milla Mix'", length=second_length)]
+    mapping = {"/lib/In/Album/1.flac": {**t("Polar Bear", 1, artist="Puscifer"), "length": 242.0},
+               "/lib/In/Album/2.flac": {**t("The Mission (M Is for Milla mix)", 2, artist="Puscifer"), "length": 223.0}}
+    rel = release(mapping, distance=0.1303, artist="Puscifer", album='"C" Is for (Please Insert Sophomoric Genitalia Reference HERE) E.P.',
+                  artists=["Puscifer"])
+    return _scan(tmp_path, files, [rel])
+
+
+def test_cue_split_album_takes_musicbrainz_names_and_trusts_lengths(tmp_path):
+    r = R.load(None)
+    scan_path = _cue_album(tmp_path)
+    plain = plan(r, scan_path, "/lib")["albums"][0]
+    assert plain["confidence"] == "medium" and plain["files"][1]["tags"]["title"] == "The Mission 'M Is for Milla Mix'"
+    al = plan(r, scan_path, "/lib", cue_dirs={"In/Album"})["albums"][0]
+    assert al["confidence"] == "high" and al["auto"] is True
+    assert al["files"][1]["tags"]["title"] == "The Mission (M Is for Milla mix)"
+    assert al["files"][0]["tags"]["album"] == '"C" Is for (Please Insert Sophomoric Genitalia Reference HERE) E.P.'
+    assert any("cue image" in n for n in al["notes"])
+
+
+def test_cue_split_album_with_a_wrong_length_stays_medium(tmp_path):
+    al = plan(R.load(None), _cue_album(tmp_path, second_length=231.0), "/lib", cue_dirs={"In/Album"})["albums"][0]
+    assert al["confidence"] == "medium" and al["auto"] is False
+    assert al["files"][1]["tags"]["title"] == "The Mission (M Is for Milla mix)"    # names still from MusicBrainz
+
+
+def test_cue_options_can_be_turned_off(tmp_path):
+    r = R.load(None)
+    r.cfg["cue"].update(prefer_musicbrainz=False, length_tolerance=None)
+    al = plan(r, _cue_album(tmp_path), "/lib", cue_dirs={"In/Album"})["albums"][0]
+    assert al["confidence"] == "medium" and al["files"][1]["tags"]["title"] == "The Mission 'M Is for Milla Mix'"

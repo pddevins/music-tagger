@@ -9,8 +9,10 @@ It's built to be run by you or by an AI coding agent (Claude Code, Codex, Cursor
 - **Missing tags:** Album Artist, year, track and disc numbers, genre, cover art and MusicBrainz IDs get filled in from the best-matching MusicBrainz release.
 - **Albums split across several artists:** "Rage Against The Machine" vs "Rage Against the Machine", or "Artist" vs "Artist feat. Guest". You choose one spelling, and optionally make Artist always equal Album Artist.
 - **Genre sprawl:** 49 sub-genres roll up to the 10 or 15 you actually shuffle by, with one genre per album.
-- **Folder chaos:** files move to `Album Artist/Album/07 Title.flac` (or your own template).
-- **Old-device quirks:** ID3v2.3 for iTunes and older iPods, and baseline JPEG cover art at a size they can show.
+- **Folder chaos:** files move to `Album Artist/Album/07 Title.flac` (or your own template), so folder names always match the tags. Cover images, booklets, logs, cue sheets and artwork subfolders (`Scans/`, `Covers/`) move with the album.
+- **Missing cover art:** found in the album folder, the Cover Art Archive or the iTunes Search API, and embedded in every track.
+- **Whole-album rips:** one long file plus a `.cue` sheet gets split into proper tracks, sample-exact.
+- **Old-device quirks:** ID3v2.3 for iTunes and older iPods, baseline JPEG cover art at a size they can show, and an optional MP3 copy of a lossless library.
 
 ## How it works
 
@@ -18,17 +20,22 @@ It's built to be run by you or by an AI coding agent (Claude Code, Codex, Cursor
 2. **`plan`** applies your rules and writes `plan.json` plus an HTML report of every proposed change, and lists anything it isn't sure about. This step is read-only too.
 3. **`apply`** writes the reviewed changes. Every change goes into an undo log first.
 4. **`undo`** puts tags and file paths back from that log.
-5. **`run`** is the nightly mode. It only looks at albums that are new or changed since the last run, applies the confident ones and lists the rest for review.
+5. **`run`** is the nightly mode. It splits any whole-album images, then only looks at albums that are new or changed since the last run, applies the confident ones and lists the rest for review.
+6. **`mirror`** keeps a converted copy (MP3 V0 by default) of a lossless library in sync.
+7. **`split-cue`** splits whole-album images by hand, and **`check-rules`** validates a rules file and prints every setting in effect.
 
 Matching uses [beets](https://beets.io)' autotagger as a library. beets never touches your files here; music-tagger does all the writing, and only after you've seen the plan.
 
 ## Install
 
-Requires Python 3.10+, plus `fpcalc` (Chromaprint) for audio fingerprints. Fingerprints are optional; pass `--no-fingerprint` to skip them.
+Requires Python 3.10+. Optional tools:
+
+- `fpcalc` (Chromaprint) for audio fingerprints. Pass `--no-fingerprint` to skip them.
+- `ffmpeg` for splitting whole-album images and for `mirror` (MP3 needs ffmpeg built with libmp3lame, which most packages are).
 
 ```bash
-# Debian/Ubuntu: sudo apt install libchromaprint-tools     Fedora: sudo dnf install chromaprint-tools
-# macOS: brew install chromaprint
+# Debian/Ubuntu: sudo apt install libchromaprint-tools ffmpeg     Fedora: sudo dnf install chromaprint-tools ffmpeg
+# macOS: brew install chromaprint ffmpeg
 python3 -m venv ~/.venvs/music-tagger
 ~/.venvs/music-tagger/bin/pip install git+https://github.com/pddevins/music-tagger
 ```
@@ -68,11 +75,17 @@ Everything is an option in a YAML (or JSON) file. Leave out what you don't care 
 | `genres.priority` / `genres.fallback` | `[Holiday, Soundtrack]` / `[]` | Genres that always win, and genres used only when nothing else fits |
 | `punctuation` | `keep` | `ascii` turns MusicBrainz's typographic hyphens and quotes into plain ones, so names don't split |
 | `matching.partial_albums` | `true` | Judge a folder with a few songs from an album on the songs it has |
-| `year` | `fill` | Fill empty years, or replace reissue years with the original |
+| `year` | `fill` | Fill empty years, or (`original`) use the album's original release year instead of a reissue's |
+| `matching.max_distance` / `high_confidence` | `0.25` / `0.12` | How close a MusicBrainz match has to be to count at all, and to count as high confidence |
 | `matching.auto_apply` | `high` | What the nightly mode may change without asking |
 | `files.path_template` | `{albumartist}/{album}/{disc_track} {title}` | Folder and file naming |
 | `files.mode` / `destination` | `move` / in place | Reorganize in place, or build a tagged copy elsewhere |
-| `album_overrides` | `{}` | Per-album exceptions: force a release, artist or genre, replace bad tags, keep an album as-is, or skip it |
+| `files.art_sources` / `art_max_size` | folder, Cover Art Archive, iTunes / `600` | Where cover art comes from, in order, and its longest side in pixels |
+| `cue.split` | `true` | Split whole-album images (one file plus a cue sheet) into tracks |
+| `cue.prefer_musicbrainz` / `length_tolerance` | `true` / `5` | Name split tracks from MusicBrainz, and count a match as high confidence when every track length is within this many seconds |
+| `cue.originals` / `archive_dir` / `archive_days` | `archive` / state folder / `null` | Archive or delete images after a verified split, where to, and how many days to keep them (`null` = forever) |
+| `mirror.format` / `quality` | `mp3` / `V0` | The converted copy's format and quality |
+| `album_overrides` | `{}` | Per-album exceptions: force a release, album artist, album name, year or genre, supply a cover image, replace bad tags, keep an album as-is, or skip it |
 
 [examples/one-artist-everywhere.yaml](examples/one-artist-everywhere.yaml) is a complete profile for people who listen across apps and devices that group music differently. Artist always equals Album Artist, compilations keep their performers, Rap and Hip Hop stay separate genres, and tags and art are iPod-friendly.
 
@@ -82,9 +95,11 @@ Everything is an option in a YAML (or JSON) file. Leave out what you don't care 
 music-tagger run ~/Music --incoming ~/Music-incoming --rules my-rules.yaml --apply
 ```
 
-- New rips in `--incoming` get tagged and filed into the library. Whole-album images with a `.cue` sheet are split into tracks first.
+- New rips in `--incoming` get tagged and filed into the library. Whole-album images with a `.cue` sheet are split into tracks first (see below).
 - Albums you've edited since the last run get your rules re-applied.
 - Anything low-confidence is left alone and listed in `review.json`.
+- A new rip whose file name is already taken in the library isn't filed. It's listed for review, so you can keep one copy and delete the other.
+- With `cue.archive_days` set, archived cue images older than that are deleted.
 - The last lines of output are `needs_review: N` and one `review:` line per album, ready to pipe into a notification (ntfy, email, Slack).
 
 Put the incoming folder outside the library, or name it `_Incoming` inside it, so it isn't scanned twice. For example, with cron:
@@ -95,7 +110,13 @@ Put the incoming folder outside the library, or name it `_Incoming` inside it, s
 
 ## Whole-album images (.cue)
 
-Some rips are one long file for the whole album plus a `.cue` sheet listing where each track starts (`[img+cue]` releases, many vinyl capture tools). Players, iPods and music servers mostly ignore cue sheets, so the album plays as one song.
+Some rips are one long file for the whole album plus a `.cue` sheet listing where each track starts (`[img+cue]` releases, EAC image rips, many vinyl capture tools). Players, iPods and music servers mostly ignore cue sheets, so the album plays as one song.
+
+**How images are found.** In each album folder, a cue sheet counts as an image's when one of the files it names holds 2 or more tracks:
+
+- The file can be FLAC, WAV, AIFF, APE or WavPack. Cue sheets often name a `.wav` that was later compressed to `.flac`, so a file with the same name and a different extension matches too.
+- A FLAC file with the cue sheet embedded in its `CUESHEET` tag (and no `.cue` file) counts as well.
+- Cue sheets that sit next to already-split tracks (one file per track) are ignored.
 
 `run` splits these before tagging, and you can do it by hand:
 
@@ -105,9 +126,13 @@ music-tagger split-cue ~/Music-incoming               # split, then archive each
 ```
 
 - Every cut is sample-exact, and the tracks keep the image's sample rate and bit depth (FLAC out, from FLAC, WAV, AIFF, APE or WavPack in).
-- Titles, performers, track numbers, date, genre, ISRCs and ReplayGain come from the cue sheet.
-- Before the image is moved, the tracks' decoded audio is compared with the image's, sample for sample. If anything differs, the tracks are deleted and the image stays put.
-- The image and cue sheet are archived to `STATE_DIR/cue-originals/YYYY-MM-DD/` (or `cue.archive_dir`), or deleted with `cue.originals: delete`. Set `cue.archive_days: 30` to have `run` delete archived images after 30 days.
+- Cuts fall on each track's `INDEX 01`. Pregaps stay at the end of the previous track, and anything before track 1 stays in track 1, so no audio is dropped. Floating-point audio can't be stored losslessly as FLAC, so it's left alone.
+- Titles, performers, track numbers, date, genre, ISRCs, songwriters and ReplayGain come from the cue sheet. Other tags and embedded cover art come from the image.
+- Before the image is moved, the tracks' decoded audio is compared with the image's, sample for sample. If anything differs, the tracks are deleted, the image stays put, and `run` lists the folder for review.
+
+**Naming split albums.** A cue sheet's titles are whatever the ripping program wrote ("The Mission 'M Is for Milla Mix'"), not names you chose. So for albums `run` has split, `cue.prefer_musicbrainz` uses MusicBrainz's titles and album name even with `fill_only: true` ("The Mission (M Is for Milla mix)"). Those spelling differences also make the match score worse, while a CD image's track lengths are the disc's own table of contents. So when every track is within `cue.length_tolerance` seconds of the MusicBrainz release (and the track counts match), the match counts as high confidence and is filed without asking. Vinyl rips rarely match CD lengths that closely, so expect those to come up for review. `run` remembers which folders it split (`STATE_DIR/cue-splits.json`) until they're filed, so this still applies to an album you approve on a later night.
+
+**What happens to the image.** After a verified split, the image and its cue sheet go to `STATE_DIR/cue-originals/YYYY-MM-DD/<album folder>/` (or `cue.archive_dir`), or are deleted with `cue.originals: delete`. With `cue.archive_days: 30`, each `run` deletes dated folders more than 30 days old. Only folders named like a date are ever deleted, so anything else you keep in the archive folder is safe. The default, `null`, keeps everything.
 
 ## A converted copy for older devices
 
@@ -130,8 +155,10 @@ Run it after `run` in the same nightly job. It only removes files it created, an
 - `scan` and `plan` never write to music files.
 - `apply` and `undo` refuse to run without `--yes`.
 - Every applied change is logged with the old values first, so `undo` can reverse it.
-- With `fill_only: true`, it never overwrites a tag you've set unless one of your rules requires it.
-- `apply` never overwrites an existing file; collisions are reported as errors.
+- With `fill_only: true`, it never overwrites a tag you've set unless one of your rules requires it. Tracks split from a cue image are the exception (see `cue.prefer_musicbrainz`): their tags came from the ripping program.
+- `apply` never overwrites an existing file. Collisions are reported as errors, and `run` lists them for review.
+- Splitting a cue image never changes the image. It's only archived (or deleted) after the new tracks are verified sample for sample.
+- `mirror` only removes files it created.
 - Still, back up before your first `apply`. A filesystem snapshot is ideal.
 
 ## Data sources
@@ -140,6 +167,7 @@ Run it after `run` in the same nightly job. It only removes files it created, an
 - [AcoustID](https://acoustid.org): audio fingerprints.
 - [Last.fm](https://www.last.fm): genre tags.
 - [Cover Art Archive](https://coverartarchive.org): cover images.
+- [iTunes Search API](https://performance-partners.apple.com/search-api): cover images the Cover Art Archive doesn't have.
 
 All of them are free to use at this scale. Please respect their rate limits.
 

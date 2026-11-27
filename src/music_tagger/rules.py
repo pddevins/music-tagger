@@ -98,6 +98,8 @@ DEFAULTS = {
         "originals": "archive",
         "archive_dir": None,
         "archive_days": None,
+        "prefer_musicbrainz": True,
+        "length_tolerance": 5,
     },
     "mirror": {
         "format": "mp3",
@@ -225,6 +227,9 @@ class Rules:
         days = cfg["cue"]["archive_days"]
         if days is not None and (isinstance(days, bool) or not isinstance(days, int) or days < 1):
             raise RulesError(f"cue.archive_days must be a whole number of days (1 or more) or null, not {days!r}")
+        tol = cfg["cue"]["length_tolerance"]
+        if tol is not None and (isinstance(tol, bool) or not isinstance(tol, (int, float)) or tol < 0):
+            raise RulesError(f"cue.length_tolerance must be a number of seconds or null, not {tol!r}")
         bad = set(cfg["files"]["art_sources"]) - {"folder", "coverartarchive", "coverartarchive_group", "itunes"}
         if bad:
             raise RulesError(f"files.art_sources: unknown source(s) {sorted(bad)}")

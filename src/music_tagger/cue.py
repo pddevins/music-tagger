@@ -407,8 +407,27 @@ def purge_archive(archive_dir: str | None, days: int | None, today=None, log=pri
     return removed
 
 
-def split_all(root: str, cfg: dict, archive_dir: str | None, dry_run: bool = False, skip=("_Incoming",), log=print) -> dict:
-    """Split every whole-album image under root. Returns {'split': [folders], 'failed': {folder: why}}."""
+def load_registry(state_dir: str) -> dict:
+    """Folders whose tracks came from a cue split and haven't been filed yet: {absolute path: date}.
+    `run` uses it to prefer MusicBrainz names for them, even on a later night."""
+    path = os.path.join(state_dir, "cue-splits.json")
+    try:
+        return json.load(open(path))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_registry(state_dir: str, registry: dict):
+    os.makedirs(state_dir, exist_ok=True)
+    live = {k: v for k, v in registry.items() if os.path.isdir(k)}
+    with open(os.path.join(state_dir, "cue-splits.json"), "w") as fh:
+        json.dump(live, fh, indent=1)
+
+
+def split_all(root: str, cfg: dict, archive_dir: str | None, dry_run: bool = False, skip=("_Incoming",), log=print,
+              registry: dict | None = None) -> dict:
+    """Split every whole-album image under root. Returns {'split': [folders], 'failed': {folder: why}}.
+    Split folders are added to `registry` (see load_registry) when one is given."""
     result = {"split": [], "failed": {}}
     for dp, dns, _ in os.walk(root):
         dns[:] = sorted(d for d in dns if d not in skip and not d.startswith("."))
@@ -423,6 +442,8 @@ def split_all(root: str, cfg: dict, archive_dir: str | None, dry_run: bool = Fal
                 split_image(image, cfg["name_template"], log)
                 dispose_originals(image, cfg["originals"], archive_dir, rel, log)
                 result["split"].append(rel)
+                if registry is not None:
+                    registry[os.path.abspath(dp)] = dt.date.today().isoformat()
             except Exception as e:
                 detail = e.stderr.decode(errors="replace")[-300:] if isinstance(e, subprocess.CalledProcessError) else str(e)
                 result["failed"][rel] = f"couldn't split the cue image: {detail}"
