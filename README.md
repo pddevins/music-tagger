@@ -82,7 +82,7 @@ Everything is an option in a YAML (or JSON) file. Leave out what you don't care 
 music-tagger run ~/Music --incoming ~/Music-incoming --rules my-rules.yaml --apply
 ```
 
-- New rips in `--incoming` get tagged and filed into the library.
+- New rips in `--incoming` get tagged and filed into the library. Whole-album images with a `.cue` sheet are split into tracks first.
 - Albums you've edited since the last run get your rules re-applied.
 - Anything low-confidence is left alone and listed in `review.json`.
 - The last lines of output are `needs_review: N` and one `review:` line per album, ready to pipe into a notification (ntfy, email, Slack).
@@ -92,6 +92,22 @@ Put the incoming folder outside the library, or name it `_Incoming` inside it, s
 ```cron
 30 2 * * *  music-tagger run /srv/music --incoming /srv/music/_Incoming --rules /etc/music-tagger.yaml --apply
 ```
+
+## Whole-album images (.cue)
+
+Some rips are one long file for the whole album plus a `.cue` sheet listing where each track starts (`[img+cue]` releases, many vinyl capture tools). Players, iPods and music servers mostly ignore cue sheets, so the album plays as one song.
+
+`run` splits these before tagging, and you can do it by hand:
+
+```bash
+music-tagger split-cue ~/Music-incoming --dry-run     # list what would be split
+music-tagger split-cue ~/Music-incoming               # split, then archive each image
+```
+
+- Every cut is sample-exact, and the tracks keep the image's sample rate and bit depth (FLAC out, from FLAC, WAV, AIFF, APE or WavPack in).
+- Titles, performers, track numbers, date, genre, ISRCs and ReplayGain come from the cue sheet.
+- Before the image is moved, the tracks' decoded audio is compared with the image's, sample for sample. If anything differs, the tracks are deleted and the image stays put.
+- The image and cue sheet are archived to `STATE_DIR/cue-originals` (or `cue.archive_dir`), or deleted with `cue.originals: delete`.
 
 ## A converted copy for older devices
 

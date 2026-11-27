@@ -6,6 +6,7 @@
   music-tagger undo    UNDO.jsonl --yes   put tags and paths back from an undo log
   music-tagger run     LIBRARY            nightly mode: only new or changed albums, optional auto-apply
   music-tagger mirror  SOURCE DEST        keep a converted copy (e.g. MP3 V0 for an iPod) in sync
+  music-tagger split-cue FOLDER           split whole-album images (one file + .cue) into tracks
   music-tagger check-rules [RULES]        validate a rules file and print the effective settings
 """
 from __future__ import annotations
@@ -95,10 +96,16 @@ def cmd_run(a):
     review, applied = [], {}
 
     def process(root, dest, key_prefix):
+        failed = {}
+        if r["cue"]["split"]:
+            from .cue import split_all
+            failed = split_all(root, r["cue"], _archive_dir(r, a.state))["failed"]
+            for rel, why in failed.items():
+                review.append({"folder": os.path.join(root, rel), "why": [why]})
         todo = []
         for folder, files in album_dirs(root):
             key = key_prefix + os.path.relpath(folder, root)
-            if sigs.get(key) != album_signature(files):
+            if os.path.relpath(folder, root) not in failed and sigs.get(key) != album_signature(files):
                 todo.append(os.path.relpath(folder, root))
         if not todo:
             return
@@ -117,6 +124,13 @@ def cmd_run(a):
             done = a.apply and al["auto"]
             if not done and (al["flags"] or not al["auto"]):
                 review.append({"folder": os.path.join(root, al["dir"]), "why": al["flags"] or [f"{al['confidence']} confidence"]})
+            if done:
+                stuck = [f for f in al["files"] if f["new_path"] != f["path"] and os.path.exists(f["path"])
+                         and os.path.exists(f["new_path"]) and r["files"]["mode"] == "move"]
+                if stuck:
+                    review.append({"folder": os.path.join(root, al["dir"]), "why": [
+                        f"{len(stuck)} file(s) not filed because the library already has a file with the same name, "
+                        f"e.g. {os.path.relpath(stuck[0]['new_path'], dest or root)}: keep one copy and delete the other"]})
             target = al["new_dir"] if done else os.path.join(root, al["dir"])
             files = [f for f in sorted(os.listdir(target)) if os.path.isfile(os.path.join(target, f))] if os.path.isdir(target) else []
             audio = [os.path.join(target, f) for f in files if os.path.splitext(f)[1].lower() in (".flac", ".mp3", ".m4a", ".ogg", ".opus")]
@@ -134,6 +148,22 @@ def cmd_run(a):
         print(f"review: {item['folder']}: {'; '.join(item['why'])}")
     print(f"needs_review: {len(review)}")
     print(f"details: {run_dir}")
+
+
+def _archive_dir(r, state):
+    return r["cue"]["archive_dir"] or os.path.join(state, "cue-originals")
+
+
+def cmd_split_cue(a):
+    from .cue import split_all
+    r = _rules(a.rules)
+    cfg = dict(r["cue"])
+    if a.delete_originals:
+        cfg["originals"] = "delete"
+    res = split_all(a.folder, cfg, _archive_dir(r, a.state), dry_run=a.dry_run, skip=())
+    if not a.dry_run:
+        print(json.dumps(res, indent=2))
+    sys.exit(1 if res["failed"] else 0)
 
 
 def cmd_mirror(a):
@@ -192,6 +222,13 @@ def main(argv=None):
     s.add_argument("source"); s.add_argument("dest")
     s.add_argument("--state", default=os.path.expanduser("~/.local/state/music-tagger"), help="working/state directory")
     s.set_defaults(func=cmd_mirror)
+
+    s = sub.add_parser("split-cue", parents=[common], help="split whole-album images (one file + .cue) into tracks")
+    s.add_argument("folder")
+    s.add_argument("--dry-run", action="store_true", help="only list the images that would be split")
+    s.add_argument("--delete-originals", action="store_true", help="delete each image after a verified split instead of archiving it")
+    s.add_argument("--state", default=os.path.expanduser("~/.local/state/music-tagger"), help="working/state directory")
+    s.set_defaults(func=cmd_split_cue)
 
     s = sub.add_parser("check-rules", help="validate a rules file")
     s.add_argument("rules", nargs="?"); s.set_defaults(func=cmd_check)

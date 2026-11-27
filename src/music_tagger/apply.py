@@ -104,6 +104,10 @@ def find_cover(folder: str, al: dict, cache: dict, log, sources=("folder", "cove
                 if ext in (".jpg", ".jpeg", ".png") and any(stem.startswith(n) for n in COVER_NAMES):
                     data = open(os.path.join(folder, fn), "rb").read()
                     break
+            if data is None and os.path.isdir(folder):  # a lone image is the cover, whatever its name
+                images = [fn for fn in os.listdir(folder) if os.path.splitext(fn.lower())[1] in (".jpg", ".jpeg", ".png")]
+                if len(images) == 1:
+                    data = open(os.path.join(folder, images[0]), "rb").read()
         elif source == "coverartarchive" and al.get("release_id"):
             try:
                 data = _get(f"https://coverartarchive.org/release/{al['release_id']}/front-1200")

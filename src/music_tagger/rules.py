@@ -92,6 +92,12 @@ DEFAULTS = {
         "art_sources": ["folder", "coverartarchive", "coverartarchive_group", "itunes"],
         "move_extras": [".jpg", ".jpeg", ".png", ".gif", ".pdf", ".cue", ".log"],
     },
+    "cue": {
+        "split": True,
+        "name_template": "{track:02d} - {title}",
+        "originals": "archive",
+        "archive_dir": None,
+    },
     "mirror": {
         "format": "mp3",
         "quality": "V0",
@@ -119,6 +125,7 @@ CHOICES = {
     ("mirror", "format"): {"mp3", "aac", "opus"},
     ("mirror", "id3_version"): {3, 4},
     ("files", "mode"): {"move", "copy"},
+    ("cue", "originals"): {"archive", "delete"},
     ("files", "id3_version"): {3, 4},
 }
 OVERRIDE_KEYS = {"albumartist", "artist", "album", "year", "genre", "compilation", "performers_to_comment", "as_is",

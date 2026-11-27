@@ -113,6 +113,21 @@ files:
   # Non-audio files that move along with an album.
   move_extras: [.jpg, .jpeg, .png, .gif, .pdf, .cue, .log]
 
+# Whole-album images: one long audio file plus a .cue sheet (or a CUESHEET tag) that says where each
+# track starts. Most players and iPods ignore cue sheets and show one long song. With split on, `run`
+# (and `music-tagger split-cue FOLDER`) cuts each image into one FLAC per track before tagging. Cuts are
+# sample-exact, bit depth and sample rate are kept, and the new tracks are checked sample for sample
+# against the image before the image is touched. Cue sheets that sit next to already-split tracks are
+# left alone.
+cue:
+  split: true
+  # File names for the new tracks (organizing renames them again later). Fields: {track} {title} {artist}
+  name_template: "{track:02d} - {title}"
+  # After a verified split: archive = move the image and cue sheet to archive_dir; delete = remove them.
+  originals: archive
+  # null = STATE_DIR/cue-originals. The album's folder path is kept inside it.
+  archive_dir: null
+
 # `music-tagger mirror SOURCE DEST` keeps a converted copy of the library for devices that can't play
 # your masters (older iPods can't play FLAC). Lossless files are converted, files in copy_formats are
 # copied, tags and art follow, and changes and deletions carry through on every run.
