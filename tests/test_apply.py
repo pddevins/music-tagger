@@ -73,3 +73,36 @@ def _jpeg():
     import io
     from PIL import Image
     buf = io.BytesIO(); Image.new("RGB", (1000, 800), (200, 30, 30)).save(buf, "JPEG"); return buf.getvalue()
+
+
+def test_cover_sources_in_order(tmp_path, monkeypatch):
+    from music_tagger import apply as A
+    calls = []
+    def fake_get(url):
+        calls.append(url)
+        if "release-group" in url:
+            return b"RG-ART"
+        raise OSError("404")
+    monkeypatch.setattr(A, "_get", fake_get)
+    al = {"release_id": "r1", "releasegroup_id": "g1", "albumartist": "A", "album": "B"}
+    assert A.find_cover(str(tmp_path), al, {}, lambda *_: None) == b"RG-ART"
+    assert calls[0].endswith("/release/r1/front-1200") and calls[1].endswith("/release-group/g1/front-1200")
+    (tmp_path / "cover.jpg").write_bytes(b"FOLDER")
+    assert A.find_cover(str(tmp_path), al, {}, lambda *_: None) == b"FOLDER"
+
+
+def test_itunes_cover_matching(monkeypatch):
+    from music_tagger import apply as A
+    payload = json.dumps({"results": [
+        {"artistName": "Someone Else", "collectionName": "Celtic Heart", "artworkUrl100": "https://x/other/100x100bb.jpg"},
+        {"artistName": "Marcille Wallis", "collectionName": "Celtic Heart", "artworkUrl100": "https://x/right/100x100bb.jpg"},
+        {"artistName": "Marcille Wallis", "collectionName": "Celtic Heart", "artworkUrl100": "https://x/dupe/100x100bb.jpg"}]}).encode()
+    got = []
+    def fake_get(url):
+        if "itunes.apple.com/search" in url:
+            return payload
+        got.append(url); return b"ART"
+    monkeypatch.setattr(A, "_get", fake_get)
+    assert A.itunes_cover("Marcille Wallis", "Celtic Heart", lambda *_: None) == b"ART"
+    assert got == ["https://x/right/1200x1200bb.jpg"]
+    assert A.itunes_cover("Nobody", "Nothing", lambda *_: None) is None

@@ -89,7 +89,20 @@ DEFAULTS = {
         "id3_version": 3,
         "embed_art": True,
         "art_max_size": 600,
+        "art_sources": ["folder", "coverartarchive", "coverartarchive_group", "itunes"],
         "move_extras": [".jpg", ".jpeg", ".png", ".gif", ".pdf", ".cue", ".log"],
+    },
+    "mirror": {
+        "format": "mp3",
+        "quality": "V0",
+        "id3_version": 3,
+        "art_max_size": 600,
+        "copy_formats": [".mp3", ".m4a", ".aac", ".ogg", ".opus"],
+        "resize_copied_art": True,
+        "workers": 2,
+        "skip_folders": ["_Incoming"],
+        "import_lists": "_Import lists",
+        "import_list_days": 30,
     },
     "album_overrides": {},
 }
@@ -103,11 +116,13 @@ CHOICES = {
     ("punctuation",): {"keep", "ascii"},
     ("matching", "auto_apply"): {"high", "medium", "none"},
     ("genres", "tree"): {"beets", "none"},
+    ("mirror", "format"): {"mp3", "aac", "opus"},
+    ("mirror", "id3_version"): {3, 4},
     ("files", "mode"): {"move", "copy"},
     ("files", "id3_version"): {3, 4},
 }
 OVERRIDE_KEYS = {"albumartist", "artist", "album", "year", "genre", "compilation", "performers_to_comment", "as_is",
-                 "replace_tags",
+                 "replace_tags", "cover",
                  "musicbrainz_release", "skip", "why"}
 
 
@@ -199,6 +214,9 @@ class Rules:
             self.genre_map.append((re.compile(pattern, re.I), genre))
         self.ignore = [re.compile(p, re.I) for p in g["ignore"]]
         self.spelling = {k.lower(): v for k, v in cfg["artists"]["spelling_overrides"].items()}
+        bad = set(cfg["files"]["art_sources"]) - {"folder", "coverartarchive", "coverartarchive_group", "itunes"}
+        if bad:
+            raise RulesError(f"files.art_sources: unknown source(s) {sorted(bad)}")
 
     def __getitem__(self, key):
         return self.cfg[key]

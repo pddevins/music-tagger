@@ -35,24 +35,89 @@ def _resize(data: bytes, max_size: int) -> bytes:
     return buf.getvalue()
 
 
-def find_cover(folder: str, release_id: str | None, cache: dict, log) -> bytes | None:
-    key = (folder, release_id)
+def _get(url: str) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.read()
+
+
+def _album_key(s: str | None) -> str:
+    import re
+    s = re.sub(r"\s*[\(\[][^)\]]*(edition|deluxe|remaster|version|anniversary|expanded)[^)\]]*[\)\]]", "", s or "", flags=re.I)
+    s = re.sub(r"\s*-\s*(single|ep)$", "", s, flags=re.I)
+    return re.sub(r"[^a-z0-9]", "", s.lower().replace("&", "and"))
+
+
+def itunes_cover(artist: str | None, album: str | None, log) -> bytes | None:
+    """Look the album up in the public iTunes Search API and return its artwork (up to 1200px)."""
+    if not artist or not album:
+        return None
+    import urllib.parse
+    url = "https://itunes.apple.com/search?" + urllib.parse.urlencode(
+        {"term": f"{artist} {album}", "entity": "album", "media": "music", "limit": 25})
+    try:
+        results = json.loads(_get(url)).get("results", [])
+    except Exception as e:
+        log(f"  iTunes lookup failed for {artist} - {album}: {e}")
+        return None
+    want_artist, want_album = _album_key(artist), _album_key(album)
+    def score(r):
+        a, b = _album_key(r.get("artistName")), _album_key(r.get("collectionName"))
+        if not (a == want_artist or want_artist in a or a in want_artist):
+            return None
+        if b == want_album:
+            return 0
+        if b.startswith(want_album) or want_album.startswith(b):
+            return 1
+        return None
+    ranked = sorted((sc, i) for i, r in enumerate(results) if (sc := score(r)) is not None)
+    if not ranked:
+        log(f"  no iTunes match for {artist} - {album}")
+        return None
+    art = results[ranked[0][1]].get("artworkUrl100", "")
+    try:
+        return _get(art.replace("100x100bb", "1200x1200bb")) if art else None
+    except Exception as e:
+        log(f"  iTunes artwork download failed for {artist} - {album}: {e}")
+        return None
+
+
+def find_cover(folder: str, al: dict, cache: dict, log, sources=("folder", "coverartarchive", "coverartarchive_group", "itunes"),
+               override: str | None = None) -> bytes | None:
+    """Front cover for an album, from the first source that has one. `override` (a file path or URL
+    from album_overrides.cover) wins over everything."""
+    key = (folder, al.get("release_id"), al.get("albumartist"), al.get("album"))
     if key in cache:
         return cache[key]
     data = None
-    for fn in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
-        stem, ext = os.path.splitext(fn.lower())
-        if ext in (".jpg", ".jpeg", ".png") and any(stem.startswith(n) for n in COVER_NAMES):
-            data = open(os.path.join(folder, fn), "rb").read()
-            break
-    if data is None and release_id:
-        url = f"https://coverartarchive.org/release/{release_id}/front-1200"
+    if override:
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=30) as r:
-                data = r.read()
+            data = _get(override) if override.startswith(("http://", "https://")) else open(override, "rb").read()
         except Exception as e:
-            log(f"  no cover art from Cover Art Archive for {release_id}: {e}")
+            log(f"  album cover override {override} unreadable: {e}")
+    for source in sources:
+        if data is not None:
+            break
+        if source == "folder":
+            for fn in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+                stem, ext = os.path.splitext(fn.lower())
+                if ext in (".jpg", ".jpeg", ".png") and any(stem.startswith(n) for n in COVER_NAMES):
+                    data = open(os.path.join(folder, fn), "rb").read()
+                    break
+        elif source == "coverartarchive" and al.get("release_id"):
+            try:
+                data = _get(f"https://coverartarchive.org/release/{al['release_id']}/front-1200")
+            except Exception as e:
+                log(f"  no Cover Art Archive image for release {al['release_id']}: {e}")
+        elif source == "coverartarchive_group" and al.get("releasegroup_id"):
+            try:
+                data = _get(f"https://coverartarchive.org/release-group/{al['releasegroup_id']}/front-1200")
+            except Exception as e:
+                log(f"  no Cover Art Archive image for release group {al['releasegroup_id']}: {e}")
+        elif source == "itunes":
+            data = itunes_cover(al.get("albumartist"), al.get("album"), log)
+    if data is not None:
+        log(f"  cover art for {al.get('albumartist')} - {al.get('album')}: {len(data) // 1024} KB")
     cache[key] = data
     return data
 
@@ -92,7 +157,8 @@ def apply_plan(plan: dict, rules, log_path: str, only_dirs=None, auto_only=False
                         changed = True
                 art_added = False
                 if fcfg["embed_art"] and not had_art and al.get("confidence") != "kept as-is":
-                    data = find_cover(os.path.dirname(f["path"]), al.get("release_id"), covers, log)
+                    ov = rules["album_overrides"].get(al["dir"], {})
+                    data = find_cover(os.path.dirname(f["path"]), al, covers, log, fcfg["art_sources"], ov.get("cover"))
                     if data:
                         from mediafile import Image, ImageType
                         mf.images = [Image(_resize(data, fcfg["art_max_size"]), desc="", type=ImageType.front)]

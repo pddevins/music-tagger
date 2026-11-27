@@ -93,6 +93,22 @@ Put the incoming folder outside the library, or name it `_Incoming` inside it, s
 30 2 * * *  music-tagger run /srv/music --incoming /srv/music/_Incoming --rules /etc/music-tagger.yaml --apply
 ```
 
+## A converted copy for older devices
+
+Keep lossless masters and still feed an iPod, a car stereo, or iTunes:
+
+```bash
+music-tagger mirror ~/Music ~/Music-mp3 --rules my-rules.yaml --state ~/.local/state/music-tagger
+```
+
+- FLAC (and other lossless files) become MP3 V0 by default, with ID3v2.3 tags and 600px cover art.
+- MP3s and other formats in `mirror.copy_formats` are copied as they are.
+- Retagged or replaced masters get converted again; deleted ones disappear from the copy.
+- Playlists come along with their paths pointed at the converted files.
+- Each run that adds or changes songs writes an import list (`_Import lists/<date> (N songs).m3u8`), so a player that keeps its own copy, like iTunes, can import just those songs.
+
+Run it after `run` in the same nightly job. It only removes files it created, and it needs `ffmpeg`.
+
 ## Safety
 
 - `scan` and `plan` never write to music files.

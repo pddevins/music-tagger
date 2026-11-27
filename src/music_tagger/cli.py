@@ -5,6 +5,7 @@
   music-tagger apply   PLAN.json --yes    write tags, embed art, organize files (logs an undo file)
   music-tagger undo    UNDO.jsonl --yes   put tags and paths back from an undo log
   music-tagger run     LIBRARY            nightly mode: only new or changed albums, optional auto-apply
+  music-tagger mirror  SOURCE DEST        keep a converted copy (e.g. MP3 V0 for an iPod) in sync
   music-tagger check-rules [RULES]        validate a rules file and print the effective settings
 """
 from __future__ import annotations
@@ -135,6 +136,16 @@ def cmd_run(a):
     print(f"details: {run_dir}")
 
 
+def cmd_mirror(a):
+    from .mirror import mirror
+    r = _rules(a.rules)
+    stats = mirror(a.source, a.dest, r["mirror"], a.state)
+    print(json.dumps(stats, indent=2))
+    if stats.get("import_list"):
+        print(f"import list: {stats['import_list']}")
+    sys.exit(1 if stats["errors"] else 0)
+
+
 def cmd_check(a):
     r = _rules(a.rules)
     print(json.dumps(r.cfg, indent=2, default=str))
@@ -176,6 +187,11 @@ def main(argv=None):
     s.add_argument("library"); s.add_argument("--incoming", help="folder of new rips to tag and file into LIBRARY")
     s.add_argument("--apply", action="store_true", help="apply confident albums automatically")
     s.set_defaults(func=cmd_run)
+
+    s = sub.add_parser("mirror", parents=[common], help="keep a converted copy of the library in sync")
+    s.add_argument("source"); s.add_argument("dest")
+    s.add_argument("--state", default=os.path.expanduser("~/.local/state/music-tagger"), help="working/state directory")
+    s.set_defaults(func=cmd_mirror)
 
     s = sub.add_parser("check-rules", help="validate a rules file")
     s.add_argument("rules", nargs="?"); s.set_defaults(func=cmd_check)

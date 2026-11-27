@@ -107,13 +107,33 @@ files:
   embed_art: true
   # Longest side in pixels. 600 is safe for older iPods; use 1200 for modern players.
   art_max_size: 600
+  # Where cover art comes from, in order: a cover image in the album folder, the Cover Art Archive
+  # (this release, then any edition of the album), then the public iTunes Search API.
+  art_sources: [folder, coverartarchive, coverartarchive_group, itunes]
   # Non-audio files that move along with an album.
   move_extras: [.jpg, .jpeg, .png, .gif, .pdf, .cue, .log]
+
+# `music-tagger mirror SOURCE DEST` keeps a converted copy of the library for devices that can't play
+# your masters (older iPods can't play FLAC). Lossless files are converted, files in copy_formats are
+# copied, tags and art follow, and changes and deletions carry through on every run.
+mirror:
+  format: mp3              # mp3, aac or opus
+  quality: V0              # MP3: V0-V9 (variable) or a bitrate like 320k; aac/opus: a bitrate like 256k
+  id3_version: 3
+  art_max_size: 600        # baseline JPEG, longest side in pixels
+  copy_formats: [.mp3, .m4a, .aac, .ogg, .opus]
+  resize_copied_art: true  # also shrink oversized art in copied files
+  workers: 2               # parallel ffmpeg conversions
+  skip_folders: [_Incoming]
+  # Each run that adds or changes songs writes "<date> (N songs).m3u8" here: drag it into iTunes (or any
+  # player that copies files into its own library) to import just those songs. null = don't write them.
+  import_lists: _Import lists
+  import_list_days: 30
 
 # Per-album exceptions, keyed by the album folder relative to the library (as shown in the report).
 # Organizing moves folders, so `apply` prints each key's new name afterwards: update them here.
 # Keys: albumartist, artist, album, year, genre, compilation, performers_to_comment,
-#       musicbrainz_release (force a specific release ID), replace_tags (MusicBrainz values replace this
+#       cover (path or URL of a cover image to embed), musicbrainz_release (force a release ID), replace_tags (MusicBrainz values replace this
 #       album's existing tags, for badly tagged albums; pair it with musicbrainz_release), as_is (keep every tag, just move the folder
 #       under its Album Artist), skip (leave this album completely alone), why.
 album_overrides: {}

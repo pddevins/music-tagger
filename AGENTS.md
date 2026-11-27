@@ -64,6 +64,10 @@ music-tagger run LIBRARY --incoming INCOMING --rules RULES --state STATE_DIR --a
 - **What it changes:** it only applies albums that are high confidence (per `matching.auto_apply`) and have no review flags. Everything else is listed in `STATE_DIR/review.json` and in the `review:` output lines.
 - **Notifications:** wire `needs_review: N` into whatever the user uses (ntfy, email, a chat webhook) and schedule it with cron or a systemd timer.
 
+## 6. Optional: a converted copy
+
+`music-tagger mirror SOURCE DEST --rules RULES --state STATE_DIR` keeps a lossy copy (MP3 V0 by default) of a lossless library, for iPods and other devices. Run it after `run` in the nightly job. It only removes files it created; anything else in DEST is reported and left alone. Make sure DEST isn't inside SOURCE.
+
 ## Rules for agents
 
 - **Never edit music files directly** (with mutagen, ffmpeg, or anything else) as a shortcut. Go through `plan` and `apply`, so every change is in the undo log.
@@ -77,7 +81,8 @@ music-tagger run LIBRARY --incoming INCOMING --rules RULES --state STATE_DIR --a
 - `src/music_tagger/rules.py`: the options, their defaults and validation. Add new options here first.
 - `src/music_tagger/scan.py`: read-only MusicBrainz, AcoustID and Last.fm collection.
 - `src/music_tagger/plan.py`: the rules engine. These are pure functions, and `tests/` covers them.
-- `src/music_tagger/apply.py`: the only module that writes files, plus `undo`.
+- `src/music_tagger/apply.py`: the only module that writes music files in place, plus `undo`.
+- `src/music_tagger/mirror.py`: builds the converted copy (writes only inside its destination).
 - `src/music_tagger/report.py`: the HTML and CSV report.
 - `src/music_tagger/cli.py`: the commands.
 

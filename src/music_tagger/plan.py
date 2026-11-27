@@ -312,7 +312,7 @@ def plan_album(rules: Rules, rec: dict, root: str, taken: set, dest_root: str | 
         "dir": rec["dir"], "signature": rec.get("signature"),
         "new_dir": os.path.dirname(out_files[0]["new_path"]) if out_files else None,
         "match": f"{best['artist']} - {best['album']} ({best.get('year')})" if best else "",
-        "release_id": (best or {}).get("album_id"),
+        "release_id": (best or {}).get("album_id"), "releasegroup_id": (best or {}).get("releasegroup_id"), "album": album,
         "distance": effective_distance(best, rules["matching"]) if best else (rec["candidates"][0]["distance"] if rec.get("candidates") else None),
         "confidence": conf or "none", "auto": auto, "compilation": bool(comp),
         "albumartist": aa, "albumartist_rule": aa_why, "genre": genre, "genre_from": f"{gsrc}: {graw}" if genre else "",
@@ -334,7 +334,8 @@ def plan_as_is(rules: Rules, rec: dict, root: str, taken: set, dest_root, ov) ->
         p = os.path.join(new_dir, os.path.basename(f["path"]))
         taken.add(p.lower())
         out.append({"path": f["path"], "new_path": p, "changes": {}, "tags": {}})
-    return {"dir": rec["dir"], "signature": rec.get("signature"), "new_dir": new_dir, "match": "", "release_id": None,
+    return {"dir": rec["dir"], "signature": rec.get("signature"), "new_dir": new_dir, "match": "", "release_id": None, "releasegroup_id": None,
+            "album": most_common(f.get("album") for f in files),
             "distance": None, "confidence": "kept as-is", "auto": True, "compilation": False, "albumartist": aa,
             "albumartist_rule": "kept as-is", "genre": most_common(f.get("genre") for f in files), "genre_from": "kept as-is",
             "year": most_common(f.get("year") for f in files), "year_note": "", "flags": [],
