@@ -1,0 +1,104 @@
+# music-tagger: User's rules
+#
+# Every option below is shown with its default. Copy this file, keep only what you want to change,
+# and pass it with --rules. Run `music-tagger check-rules your-rules.yaml` to validate it.
+
+# Keep tags that are already set and only fill the empty ones from MusicBrainz.
+# The artist, spelling and genre rules below still apply to existing tags.
+# false = MusicBrainz values replace yours wherever there's a confident match.
+fill_only: true
+
+artists:
+  # true: Artist is always set to the Album Artist, so every app lists an album under one name.
+  # Compilations are the exception (see below).
+  artist_equals_album_artist: false
+
+  # Where guest credits go when they'd otherwise split an album ("Song" by "A feat. B"):
+  #   title = "Song (feat. B)" with Artist "A"     keep = leave Artist as "A feat. B"
+  #   drop  = Artist "A", guest removed
+  featured_artists: title
+
+  # Albums credited to two artists ("A & B"): keep = keep the duo as one artist name, first = use "A".
+  duo_credits: keep
+
+  # musicbrainz = use MusicBrainz's spelling and capitalization for artist names (so
+  # "Rage Against The Machine" and "Rage Against the Machine" become one artist).
+  # keep = leave your spelling as it is.
+  spelling: musicbrainz
+
+  # Your spelling wins over MusicBrainz for these names (matched ignoring case).
+  spelling_overrides: {}
+  #   tool: TOOL
+
+compilations:
+  # Album Artist for albums with tracks by many artists (soundtracks, "best of the 80s", etc.).
+  album_artist: Various Artists
+  # performer    = each track keeps its own Artist (apps that group by Artist will split the album)
+  # album_artist = Artist is the Album Artist too; performers move into the title as "(feat. X)"
+  track_artist: performer
+  # Set the "part of a compilation" flag that iTunes, iPods and most players use to group them.
+  set_compilation_flag: true
+
+genres:
+  enabled: true
+  # One genre per album, so shuffling a genre never splits an album.
+  one_per_album: true
+  # The only genres your library uses. Finer sub-genres roll up to these through `map`.
+  main_genres: [Rock, Alternative, Metal, Punk, Pop, Hip Hop, R&B, Electronic, Folk, Country, Jazz,
+                Blues, Classical, Reggae, World, Soundtrack, Holiday, New Age, Comedy]
+  # Ordered list of [regular expression, main genre]. The first match wins; null means "ambiguous,
+  # try the next genre source". Leave `map` out to use the built-in map (see src/music_tagger/rules.py).
+  # map:
+  #   - ["metal", Metal]
+  #   - ["hip.?hop|\\brap\\b", Hip Hop]
+  # Tags that are never genres (Last.fm users tag "seen live", "90s", ...).
+  # ignore: ["^\\d0s$", "seen live"]
+  # Where genres come from, in order. existing = the album's own genre tag (if it has a single one).
+  sources: [existing, musicbrainz, lastfm_album, lastfm_artist]
+  # Ignore Last.fm tags weaker than this (0-100).
+  min_lastfm_weight: 10
+  # If nothing maps to a main genre, keep the existing genre tag instead of flagging the album.
+  keep_unmapped_existing: false
+
+# fill = only fill an empty year. original = also replace a reissue year with the original release year.
+year: fill
+
+matching:
+  # MusicBrainz match distance (0 = perfect, 1 = unrelated). Worse than max_distance = no match.
+  max_distance: 0.25
+  # At or below this, the match counts as high confidence.
+  high_confidence: 0.12
+  # If a different album scores within this margin of the best one, it's flagged for review instead.
+  rival_margin: 0.05
+  # What `run --apply` may change without asking: high, medium, or none.
+  auto_apply: high
+
+files:
+  # Rename and move files into the template below.
+  organize: true
+  # Organize into a different folder (null = reorganize the library in place).
+  destination: null
+  # Fields: {albumartist} {artist} {album} {year} {genre} {title} {track} {disc} {disc_track}
+  # {disc_track} is "07", or "2-07" on multi-disc albums.
+  path_template: "{albumartist}/{album}/{disc_track} {title}"
+  # move = move files. copy = leave the originals untouched and build a tagged copy at `destination`.
+  mode: move
+  # MP3 tag version: 3 (ID3v2.3, works with iTunes, Windows and older iPods) or 4.
+  id3_version: 3
+  # Embed front cover art when a file has none (from a cover image in the folder, else the Cover Art Archive).
+  embed_art: true
+  # Longest side in pixels. 600 is safe for older iPods; use 1200 for modern players.
+  art_max_size: 600
+  # Non-audio files that move along with an album.
+  move_extras: [.jpg, .jpeg, .png, .gif, .pdf, .cue, .log]
+
+# Per-album exceptions, keyed by the album folder relative to the library (as shown in the report).
+# Keys: albumartist, artist, album, year, genre, compilation, performers_to_comment,
+#       musicbrainz_release (force a specific release ID), skip (leave this album alone), why.
+album_overrides: {}
+#  "Soundtracks/Big Movie (Original Soundtrack)":
+#    albumartist: Big Movie
+#    artist: Big Movie
+#    compilation: false
+#    performers_to_comment: true   # keep each track's singers in the Comment tag
+#    why: Too many singers per track; one artist keeps the album together.

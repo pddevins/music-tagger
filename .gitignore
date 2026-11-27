@@ -1,0 +1,20 @@
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+# working files from real runs (they contain your library's paths)
+scan*.jsonl
+plan*.json
+report/
+undo*.jsonl
+# your own rules files (the README's quick start puts them in the repo root);
+# config/rules.example.yaml and examples/ stay tracked
+/*rules*.yaml
+/*rules*.yml
+/*rules*.json
+*.local.yaml
+*.local.yml
+*.local.json

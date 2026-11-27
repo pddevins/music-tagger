@@ -1,0 +1,51 @@
+# Example profile: "one artist everywhere"
+#
+# For people who listen across several apps and devices that group music differently (some by
+# Album Artist, some by Artist). Artist always equals Album Artist, so every app shows the same
+# artist list and no album gets split across "A", "A feat. B" and "A & C".
+#
+#   music-tagger plan scan.jsonl --library ~/Music --rules examples/one-artist-everywhere.yaml
+
+artists:
+  artist_equals_album_artist: true
+  featured_artists: title        # "Song (feat. B)": the guest isn't lost, the album stays together
+  duo_credits: keep              # "Marvin Gaye & Tammi Terrell" stays one artist
+  spelling: musicbrainz
+  spelling_overrides:
+    tool: TOOL
+
+compilations:
+  album_artist: Various Artists
+  track_artist: performer        # soundtracks and genre collections keep each track's performer
+  set_compilation_flag: true
+
+genres:
+  main_genres: [Rock, Classic Rock, Alternative, Heavy Metal, Punk, Pop, Hip Hop, Rap, R&B, Electronic,
+                Folk, World, Soundtrack, Christmas, New Age]
+  map:
+    - ["christmas|holiday|xmas", Christmas]
+    - ["soundtrack|film score|\\bscore\\b|video game|musical|show ?tunes", Soundtrack]
+    - ["metal", Heavy Metal]                       # anything with "metal" in it
+    - ["darkwave|synthwave|gothic|\\bgoth\\b|deathrock|coldwave", Rock]
+    - ["classic rock", Classic Rock]
+    - ["^hip.?hop ?/ ?rap$|^rap ?/ ?hip.?hop$", null]   # ambiguous: let the next source decide
+    - ["trip.?hop", Electronic]
+    - ["\\brap\\b|rapcore|dirty south|crunk|\\btrap\\b|gangsta|horrorcore|drill", Rap]
+    - ["hip.?hop|boom bap", Hip Hop]                 # Rap and Hip Hop stay separate
+    - ["r&b|\\brnb\\b|rhythm (and|&) blues|\\bsoul\\b|new jack swing|motown|^funk$", R&B]
+    - ["post.?punk", Alternative]
+    - ["punk|^hardcore$|melodic hardcore", Punk]
+    - ["alternative|indie|grunge|britpop|shoegaze|\\bemo\\b|post.?rock|math rock", Alternative]
+    - ["k.?pop|j.?pop|synth.?pop|electropop|dance.?pop|^pop$|teen pop|bubblegum", Pop]
+    - ["pop.?rock|pop/rock", Rock]
+    - ["electronic|electronica|\\belectro\\b|house|techno|trance|\\bedm\\b|dubstep|drum (and|&|n) bass|downtempo|ambient|idm|happy hardcore", Electronic]
+    - ["new age|meditation|relaxation", New Age]
+    - ["folk rock|country rock|blues rock|southern rock|soft rock|hard rock|art rock|prog|psychedelic|industrial|^rock$|rock (and|&|n) roll|garage rock|surf rock|stoner rock", Rock]
+    - ["folk|americana|bluegrass|singer.?songwriter", Folk]
+    - ["world|international|celtic|irish|latin|reggae|afrobeat|flamenco|bossa", World]
+    - ["\\bpop\\b", Pop]
+    - ["\\brock\\b", Rock]
+
+files:
+  id3_version: 3          # iTunes and older iPods
+  art_max_size: 600       # iPod-safe artwork
