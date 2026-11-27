@@ -47,3 +47,10 @@ def test_example_profile(tmp_path):
 
 def test_example_config_is_valid():
     R.load("config/rules.example.yaml")
+
+
+def test_default_classical_map():
+    r = R.load(None)
+    assert r.map_genre("Opera") == "Classical"
+    assert r.map_genre("Baroque") == "Classical"
+    assert r.map_genre("chamber pop") == "Pop"      # "chamber" alone must not mean Classical

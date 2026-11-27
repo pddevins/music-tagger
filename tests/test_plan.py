@@ -21,6 +21,13 @@ def test_choose_flags_rival_albums():
     assert best is None and "two different albums" in why
 
 
+def test_partial_album_judged_on_its_songs():
+    c = cand(0.36, tracks=11, penalties={"missing_tracks": 0.32, "tracks": 0.005, "data_source": 0.035})
+    best, conf, why = choose([c], 1, {**M, "partial_albums": True})
+    assert best is c and conf == "medium" and why is None
+    assert choose([c], 1, {**M, "partial_albums": False})[0] is None
+
+
 def test_choose_rejects_weak_match():
     assert choose([cand(0.4)], 2, M)[0] is None
 
@@ -31,6 +38,11 @@ def test_feat_title():
     assert feat_title("Song (feat. B)", "A feat. B", "A") == "Song (feat. B)"
     assert feat_title("Song", "A", "A") == "Song"
     assert feat_title("Song", "B", "A") == "Song (feat. B)"
+    assert feat_title("Roxanne", "The Police", "Sting & The Police") == "Roxanne"      # duo member, not a guest
+    assert feat_title("Fields of Gold", "Sting", "Sting & The Police") == "Fields of Gold"
+    assert feat_title("Song", "Sting & Guest", "Sting & The Police") == "Song (feat. Guest)"
+    assert feat_title("Anchor", "Beautiful Eulogy feat. Josh Garrels", "Josh Garrels") == "Anchor (feat. Beautiful Eulogy)"
+    assert feat_title("Lean On", "Major Lazer & DJ Snake feat. MØ", "Major Lazer") == "Lean On (feat. DJ Snake & MØ)"
 
 
 def test_sanitize():
@@ -115,3 +127,155 @@ def test_album_override(tmp_path):
     tags = al["files"][0]["tags"]
     assert tags["artist"] == "Big Movie" and tags["albumartist"] == "Big Movie" and tags["comp"] is False
     assert tags["comments"] == "Performed by Singer A"
+
+
+def test_guest_removed_from_album_artist(tmp_path):
+    r = R.load("examples/one-artist-everywhere.yaml")
+    files = [f("/lib/In/Album/1.flac", artist="Daktyl feat. Evan Mellows", albumartist="Daktyl feat. Evan Mellows",
+               album="Forgettable - Single", title="Forgettable", track=1)]
+    al = plan(r, _scan(tmp_path, files, []), "/lib")["albums"][0]
+    tags = al["files"][0]["tags"]
+    assert tags["albumartist"] == "Daktyl" and tags["artist"] == "Daktyl"
+    assert tags["title"] == "Forgettable (feat. Evan Mellows)"
+
+
+def test_ascii_punctuation_and_holiday_priority(tmp_path):
+    r = R.load("examples/one-artist-everywhere.yaml")
+    files = [f("/lib/In/Album/1.flac", album="Christmas", title="x", track=1)]
+    mapping = {"/lib/In/Album/1.flac": t("I\u2019m Here", 1, artist="Wu\u2010Tang Clan")}
+    rel = release(mapping, artist="Wu\u2010Tang Clan", artists=["Wu\u2010Tang Clan"], album="Christmas",
+                  genres=["blues rock", "christmas music"])
+    al = plan(r, _scan(tmp_path, files, [rel]), "/lib")["albums"][0]
+    tags = al["files"][0]["tags"]
+    assert tags["albumartist"] == "Wu-Tang Clan" and tags["artist"] == "Wu-Tang Clan"
+    assert al["genre"] == "Christmas"
+
+
+def test_priority_must_be_a_main_genre(tmp_path):
+    p = tmp_path / "r.yaml"
+    p.write_text("genres:\n  priority: [Opera]\n")
+    import pytest
+    with pytest.raises(R.RulesError, match="genres.priority"):
+        R.load(p)
+
+
+def test_release_type_soundtrack(tmp_path):
+    r = R.load("examples/one-artist-everywhere.yaml")
+    files = [f("/lib/In/Album/1.flac", album="Mix", title="x", track=1, albumartist="Various Artists", artist="B")]
+    mapping = {"/lib/In/Album/1.flac": t("x", 1, artist="B")}
+    rel = release(mapping, artist="Various Artists", va=True, album="Mix", genres=["classic rock"],
+                  albumtypes=["album", "compilation", "soundtrack"])
+    assert plan(r, _scan(tmp_path, files, [rel]), "/lib")["albums"][0]["genre"] == "Soundtrack"
+    r.cfg["genres"]["use_release_type"] = False
+    assert plan(r, _scan(tmp_path, files, [rel]), "/lib")["albums"][0]["genre"] == "Classic Rock"
+
+
+def test_priority_order_christmas_beats_soundtrack(tmp_path):
+    r = R.load("examples/one-artist-everywhere.yaml")
+    files = [f("/lib/In/Album/1.flac", album="A Charlie Brown Christmas", title="x", track=1)]
+    mapping = {"/lib/In/Album/1.flac": t("x", 1, artist="Vince Guaraldi Trio")}
+    rel = release(mapping, artist="Vince Guaraldi Trio", artists=["Vince Guaraldi Trio"],
+                  genres=["jazz", "christmas music"], albumtypes=["album", "soundtrack"])
+    assert plan(r, _scan(tmp_path, files, [rel]), "/lib")["albums"][0]["genre"] == "Christmas"
+
+
+def test_soundtrack_as_fallback_only(tmp_path):
+    r = R.load("examples/one-artist-everywhere.yaml")
+    r.cfg["genres"]["priority"] = ["Christmas"]
+    r.cfg["genres"]["fallback"] = ["Soundtrack"]
+    files = [f("/lib/In/Album/1.flac", album="KPop", title="x", track=1)]
+    mapping = {"/lib/In/Album/1.flac": t("x", 1)}
+    rel = release(mapping, genres=["k-pop"], albumtypes=["album", "soundtrack"])
+    assert plan(r, _scan(tmp_path, files, [rel]), "/lib")["albums"][0]["genre"] == "Pop"
+    rel = release(mapping, genres=[], albumtypes=["album", "soundtrack"])
+    assert plan(r, _scan(tmp_path, files, [rel]), "/lib")["albums"][0]["genre"] == "Soundtrack"
+
+
+def test_as_is_keeps_every_tag(tmp_path):
+    r = R.load("examples/one-artist-everywhere.yaml")
+    r.cfg["album_overrides"] = {"In/Album": {"as_is": True, "why": "custom mix"}}
+    files = [f("/lib/In/Album/a.mp3", artist="Sting", albumartist="Sting", album="Mix A", title="One", track=2),
+             f("/lib/In/Album/b.mp3", artist="Sting", albumartist="Sting", album="Mix B", title="Two", track=7)]
+    al = plan(r, _scan(tmp_path, files, [release({})]), "/lib")["albums"][0]
+    assert all(not x["changes"] for x in al["files"])
+    assert [x["new_path"] for x in al["files"]] == ["/lib/Sting/Album/a.mp3", "/lib/Sting/Album/b.mp3"]
+    assert not al["flags"]
+
+
+def test_bonus_track_gets_album_tags_and_consistent_total(tmp_path):
+    r = R.load("examples/one-artist-everywhere.yaml")
+    files = [f(f"/lib/In/Album/{n}.flac", title=f"Song {n}", track=n, album="PHM") for n in (1, 2, 3)]
+    mapping = {"/lib/In/Album/1.flac": t("Song 1", 1), "/lib/In/Album/2.flac": t("Song 2", 2)}
+    al = plan(r, _scan(tmp_path, files, [release(mapping)]), "/lib")["albums"][0]
+    bonus = al["files"][2]["tags"]
+    assert bonus["title"] == "Song 3" and bonus["albumartist"] == "Rage Against the Machine" and bonus["genre"] == "Heavy Metal"
+    assert {x["tags"]["tracktotal"] for x in al["files"]} == {3}
+    assert not al["flags"] and any("not on the MusicBrainz release" in n for n in al["notes"])
+
+
+def test_spelling_override_matches_musicbrainz_rename(tmp_path):
+    r = R.load("examples/one-artist-everywhere.yaml")
+    r.spelling["ye"] = "Kanye West"
+    files = [f("/lib/In/Album/1.flac", artist="Kanye West", albumartist="Kanye West", album="MBDTF", title="x", track=1)]
+    rel = release({"/lib/In/Album/1.flac": t("x", 1, artist="Ye")}, artist="Ye", artists=["Ye"], genres=["hip hop"])
+    al = plan(r, _scan(tmp_path, files, [rel]), "/lib")["albums"][0]
+    assert al["albumartist"] == "Kanye West" and al["files"][0]["tags"]["artist"] == "Kanye West" and not al["flags"]
+
+
+def test_genre_tree_walks_up_to_a_main_genre():
+    r = R.load("examples/one-artist-everywhere.yaml")
+    r.tree_parent = {"zydeco": "cajun", "cajun": "folk", "folk": None, "bebop": "jazz", "jazz": None}
+    assert r.map_genre("zydeco") == "Folk"
+    assert r.map_genre("bebop") is None            # Jazz isn't in this profile's list
+    r.cfg["genres"]["main_genres"].append("Jazz")
+    assert r.map_genre("bebop") == "Jazz"
+
+
+def test_replace_tags_override(tmp_path):
+    r = R.load("examples/one-artist-everywhere.yaml")
+    files = [f("/lib/In/Album/1.flac", artist="Sting", albumartist="Sting", album="Greatest Hits' 2000",
+               title="Fields Of Gold", track=12, year=2000)]
+    mapping = {"/lib/In/Album/1.flac": {**t("Fields of Gold", 3, artist="Sting"), "medium_total": 14}}
+    rel = release(mapping, artist="Sting", artists=["Sting"], album="Fields of Gold: The Best of Sting 1984\u20131994",
+                  year=1994, original_year=1994, genres=["pop rock"], tracks=14)
+    keep = plan(r, _scan(tmp_path, files, [rel]), "/lib")["albums"][0]["files"][0]["tags"]
+    assert keep["album"] == "Greatest Hits' 2000" and keep["track"] == 12
+    r.cfg["album_overrides"] = {"In/Album": {"replace_tags": True}}
+    new = plan(r, _scan(tmp_path, files, [rel]), "/lib")["albums"][0]["files"][0]["tags"]
+    assert new["album"] == "Fields of Gold: The Best of Sting 1984-1994" and new["track"] == 3
+    assert new["title"] == "Fields of Gold" and new["year"] == 1994 and new["tracktotal"] == 14
+
+
+def test_apply_reports_moved_override_keys():
+    from music_tagger.cli import moved_override_keys
+    r = R.load(None)
+    r.cfg["album_overrides"] = {"Old/Folder": {"genre": "Rock"}}
+    plan_ = {"root": "/lib", "albums": [{"dir": "Old/Folder", "new_dir": "/lib/Artist/Album"}]}
+    assert moved_override_keys(plan_, r) == ["album_overrides: rename key 'Old/Folder' to 'Artist/Album' in your rules file"]
+
+
+def test_same_named_release_groups_are_not_rivals():
+    a = cand(0.1, rg="rg1", artist="System of a Down", album="Toxicity", year=2001)
+    b = cand(0.11, rg="rg2", artist="System of a Down", album="Toxicity", year=2001)
+    best, conf, why = choose([a, b], 2, M)
+    assert best is not None and why is None
+
+
+def test_guest_in_musicbrainz_album_artist_is_not_a_conflict(tmp_path):
+    r = R.load("examples/one-artist-everywhere.yaml")
+    files = [f("/lib/In/Album/1.flac", artist="Daktyl", albumartist="Daktyl", album="Forgettable", title="Forgettable (feat. Evan Mellows)", track=1)]
+    rel = release({"/lib/In/Album/1.flac": t("Forgettable", 1, artist="Daktyl feat. Evan Mellows")},
+                  artist="Daktyl feat. Evan Mellows", artists=["Daktyl", "Evan Mellows"], album="Forgettable", genres=["electronic"])
+    al = plan(r, _scan(tmp_path, files, [rel]), "/lib")["albums"][0]
+    assert al["albumartist"] == "Daktyl" and not al["flags"]
+    assert al["files"][0]["tags"]["title"] == "Forgettable (feat. Evan Mellows)"
+
+
+def test_item_genre_reads_beets_lists():
+    from music_tagger.scan import item_genre
+    class It(dict):
+        def get(self, k, d=None): return dict.get(self, k, d)
+    assert item_genre(It(genres=["Alternative"])) == "Alternative"
+    assert item_genre(It(genres=["Rock", "Pop"])) == "Rock; Pop"
+    assert item_genre(It(genre="Jazz")) == "Jazz"
+    assert item_genre(It()) is None

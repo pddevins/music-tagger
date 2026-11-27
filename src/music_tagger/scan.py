@@ -25,6 +25,15 @@ def album_dirs(root: str, skip=("_Incoming",)):
             yield dp, [os.path.join(dp, f) for f in files]
 
 
+def item_genre(it) -> str | None:
+    """beets 2.x keeps genres as a list (`genres`); older versions have a single `genre` string."""
+    genres = it.get("genres")
+    if isinstance(genres, (list, tuple)) and genres:
+        return "; ".join(str(g) for g in genres if g) or None
+    g = it.get("genre")
+    return g or None
+
+
 def album_signature(files) -> str:
     st = [os.stat(f) for f in files]
     return f"{len(st)}:{max(s.st_mtime_ns for s in st)}:{sum(s.st_size for s in st)}"
@@ -108,6 +117,7 @@ class Scanner:
         rec = {"dir": os.path.relpath(folder, root), "signature": album_signature(files), "files": [], "error": None}
         for it in items:
             rec["files"].append({"path": _ser(it.path), **{k: _ser(it.get(k)) for k in FIELDS}})
+            rec["files"][-1]["genre"] = item_genre(it)
         try:
             proposal = tag_album(Source.from_items(items), search_ids=[release_id] if release_id else [])
             rec["recommendation"] = str(proposal.recommendation)

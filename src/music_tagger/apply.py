@@ -91,7 +91,7 @@ def apply_plan(plan: dict, rules, log_path: str, only_dirs=None, auto_only=False
                         setattr(mf, k, new)
                         changed = True
                 art_added = False
-                if fcfg["embed_art"] and not had_art:
+                if fcfg["embed_art"] and not had_art and al.get("confidence") != "kept as-is":
                     data = find_cover(os.path.dirname(f["path"]), al.get("release_id"), covers, log)
                     if data:
                         from mediafile import Image, ImageType

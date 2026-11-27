@@ -53,7 +53,20 @@ def cmd_apply(a):
     stats = apply_plan(p, r, log, set(a.only) if a.only else None, a.auto_only)
     print(json.dumps(stats, indent=2))
     print(f"undo log: {log}")
+    for line in moved_override_keys(p, r):
+        print(line)
     sys.exit(1 if stats["errors"] else 0)
+
+
+def moved_override_keys(plan: dict, rules) -> list[str]:
+    """album_overrides are keyed by folder; after organizing, tell the user the new keys."""
+    out = []
+    for al in plan["albums"]:
+        if al["dir"] in rules["album_overrides"] and al.get("new_dir"):
+            new_key = os.path.relpath(al["new_dir"], plan["root"])
+            if new_key != al["dir"]:
+                out.append(f"album_overrides: rename key '{al['dir']}' to '{new_key}' in your rules file")
+    return out
 
 
 def cmd_undo(a):

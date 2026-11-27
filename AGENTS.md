@@ -52,6 +52,8 @@ music-tagger apply plan.json --rules RULES --yes      # writes an undo log next 
 - **Report the stats honestly.** If `errors` is above 0, show the error lines.
 - **Spot-check a few files afterwards,** for example by reading tags back with `mutagen-inspect` or `ffprobe`.
 - **Undoing:** `music-tagger undo UNDO.jsonl --rules RULES --yes` reverses a run.
+- **Rename album exception keys.** `album_overrides` are keyed by folder, and `apply` prints `album_overrides: rename key ...` lines when organizing moved one. Update the rules file before the next scan.
+- **Confirm a clean run.** Re-scan the organized library and re-plan. A clean library shows no tag changes and no file moves, apart from albums still flagged for review.
 
 ## 5. Optional: nightly mode
 

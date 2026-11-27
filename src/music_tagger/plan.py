@@ -32,34 +32,54 @@ def sanitize(s, limit=100) -> str:
     return s[:limit].rstrip(". ") or "Unknown"
 
 
+def effective_distance(c: dict, m: dict) -> float:
+    """Distance used for decisions. With matching.partial_albums, the penalty for album tracks you
+    don't have is left out (a folder with 1 song from a 12-track album can still match well), and so
+    is the penalty for files already tagged with a different release ID of the same album."""
+    d = c["distance"]
+    if m.get("partial_albums", True):
+        d -= c.get("penalties", {}).get("missing_tracks", 0)
+        d -= c.get("penalties", {}).get("album_id", 0)
+    return round(max(d, 0.0), 4)
+
+
 def choose(cands: list, nfiles: int, m: dict):
     """Pick the MusicBrainz release to use. Returns (release, confidence, reason_if_none)."""
     if not cands:
         return None, None, "no MusicBrainz candidates"
-    top = cands[0]
-    if top["distance"] > m["max_distance"]:
-        return None, None, f"best MusicBrainz match is too different (distance {top['distance']})"
-    rivals = [c for c in cands[1:] if c.get("releasegroup_id") != top.get("releasegroup_id")
-              and c["distance"] - top["distance"] < m["rival_margin"]]
+    ranked = sorted(cands, key=lambda c: effective_distance(c, m))
+    top = ranked[0]
+    top_d = effective_distance(top, m)
+    if top_d > m["max_distance"]:
+        return None, None, f"best MusicBrainz match is too different (distance {top_d})"
+    same_name = lambda c: norm(c.get("artist")) == norm(top.get("artist")) and norm(c.get("album")) == norm(top.get("album"))
+    rivals = [c for c in ranked[1:] if c.get("releasegroup_id") != top.get("releasegroup_id") and not same_name(c)
+              and effective_distance(c, m) - top_d < m["rival_margin"]]
     if rivals:
         r = rivals[0]
         return None, None, (f"two different albums match about equally ({top['artist']} - {top['album']} "
                             f"vs {r['artist']} - {r['album']})")
-    tied = [c for c in cands if c.get("releasegroup_id") == top.get("releasegroup_id")
-            and c["distance"] - top["distance"] <= 0.02]
+    tied = [c for c in ranked if (c.get("releasegroup_id") == top.get("releasegroup_id") or same_name(c))
+            and effective_distance(c, m) - top_d <= 0.02]
     best = sorted(tied, key=lambda c: (c["tracks"] != nfiles, c.get("year") or 9999))[0]
-    return best, ("high" if top["distance"] <= m["high_confidence"] else "medium"), None
+    partial = best["tracks"] > nfiles
+    conf = "high" if top_d <= m["high_confidence"] and not partial else "medium"
+    return best, conf, None
 
 
 def feat_title(title: str, credit: str | None, albumartist: str) -> str:
-    """'Song' with track credit 'A feat. B' on an album by A -> 'Song (feat. B)'."""
+    """'Song' with track credit 'A feat. B' on an album by A -> 'Song (feat. B)'. Album-artist members
+    are never guests: 'Sting' on a 'Sting & The Police' album leaves the title alone."""
     if not credit or norm(credit) == norm(albumartist) or FEAT_IN_TITLE.search(title or ""):
         return title
     if albumartist and albumartist.lower() in credit.lower():
-        rest = re.sub(re.escape(albumartist), "", credit, count=1, flags=re.I)
+        rest = JOINERS.sub("", re.sub(re.escape(albumartist), "", credit, count=1, flags=re.I)).strip(" ,&/")
     else:
-        rest = credit
-    rest = JOINERS.sub("", rest).strip(" ,&/")
+        parts = [p.strip() for p in re.split(r"\s+(?:feat\.?|ft\.?|featuring|with|&|and|x|\+)\s+|,\s*", credit, flags=re.I) if p and p.strip()]
+        guests = [p for p in parts if not (albumartist and norm(p) and norm(p) in norm(albumartist))]
+        rest = " & ".join(guests) if len(guests) < len(parts) else JOINERS.sub("", credit).strip(" ,&/")
+    rest = re.sub(r"\s+(?:feat\.?|ft\.?|featuring)\s+", " & ", rest or "", flags=re.I)
+    rest = re.sub(r"\s*(?:,|&|\band\b|/|\bx\b|\+|\bfeat\.?|\bft\.?|\bfeaturing\b|\bwith\b)\s*$", "", rest, flags=re.I).strip()
     return f"{title} (feat. {rest})" if rest else title
 
 
@@ -80,15 +100,42 @@ def genre_for(rules: Rules, rec: dict, best: dict | None, files: list):
         "lastfm_album": [t for t, w in rec.get("lastfm_album", []) if w >= g["min_lastfm_weight"]],
         "lastfm_artist": [t for t, w in (rec.get("lastfm_artist_mb") or rec.get("lastfm_artist") or []) if w >= g["min_lastfm_weight"]],
     }
+    if g["use_release_type"] and best:  # MusicBrainz release types: "soundtrack", "live", ...
+        types = [t for t in (best.get("albumtypes") or []) if t not in ("album", "single", "ep", "compilation", "other")]
+        lists["release_type"] = types
+        if "release_type" not in g["sources"]:
+            g = {**g, "sources": ["release_type"] + list(g["sources"])}
     order = [(s, lists.get(s, [])) for s in g["sources"]]
     if file_genres:  # stacked or inconsistent existing tags: last resort
         order.append(("existing (mixed)", [x.strip() for fg in file_genres for x in re.split(r"[|;/]", fg)]))
+    mapped = {}
     for source, values in order:
+        mapped[source] = []
         for raw in values:
             main = rules.map_genre(raw)
             considered.append((source, raw, main))
             if main:
+                mapped[source].append((main, raw))
+    # Priority genres (Holiday, Soundtrack, ...) win, in the order listed, if any album-level
+    # source mentions them. Artist-level tags don't count: an artist's Christmas album shouldn't
+    # make all of their albums Christmas.
+    for pg in g["priority"]:
+        for source, _ in order:
+            if source == "lastfm_artist":
+                continue
+            for main, raw in mapped[source]:
+                if main == pg:
+                    return main, source, raw, considered
+    fallback = g["fallback"]
+    for source, _ in order:  # first real genre, skipping fallback genres such as Soundtrack
+        for main, raw in mapped[source]:
+            if main not in fallback:
                 return main, source, raw, considered
+    for pg in fallback:
+        for source, _ in order:
+            for main, raw in mapped[source]:
+                if main == pg:
+                    return main, source, raw, considered
     if g["keep_unmapped_existing"] and len(file_genres) == 1:
         return file_genres[0], "existing (unmapped, kept)", file_genres[0], considered
     return None, None, None, considered
@@ -104,10 +151,15 @@ def render_path(template: str, fields: dict) -> str:
 def plan_album(rules: Rules, rec: dict, root: str, taken: set, dest_root: str | None = None) -> dict:
     files = rec["files"]
     ov = rules.override(rec["dir"])
+    if ov.get("as_is"):
+        return plan_as_is(rules, rec, root, taken, dest_root, ov)
     a, c, fcfg = rules["artists"], rules["compilations"], rules["files"]
-    fill_only = rules["fill_only"]
+    fill_only = rules["fill_only"] and not ov.get("replace_tags")
     best, conf, why_not = choose(rec.get("candidates", []), len(files), rules["matching"])
     flags = [why_not] if why_not else []
+    notes = []
+    if best and best["tracks"] > len(files):
+        notes.append(f"partial album: {len(files)} of {best['tracks']} tracks")
     mapping = (best or {}).get("mapping", {})
     pick = (lambda mine, theirs: mine if (fill_only and mine not in EMPTY) else (theirs if theirs not in EMPTY else mine))
     spell = (lambda n: rules.spell(n))
@@ -122,8 +174,13 @@ def plan_album(rules: Rules, rec: dict, root: str, taken: set, dest_root: str | 
         aa, aa_why = ov["albumartist"], "album exception"
     elif comp:
         aa, aa_why = c["album_artist"], "compilation"
+    elif file_aa and mb_aa and norm(spell(file_aa)) == norm(spell(mb_aa)) and norm(file_aa) != norm(mb_aa):
+        aa, aa_why = spell(file_aa), "spelling override"
     elif file_aa and mb_aa and norm(file_aa) == norm(mb_aa):
         aa, aa_why = (mb_aa if a["spelling"] == "musicbrainz" else file_aa), "spelling"
+    elif file_aa and mb_aa and a["featured_artists"] in ("title", "drop") and FEAT_SPLIT.search(mb_aa) \
+            and norm(FEAT_SPLIT.split(mb_aa)[0]) == norm(file_aa):
+        aa, aa_why = file_aa, "guest credit removed from Album Artist"
     elif file_aa and fill_only:
         aa, aa_why = file_aa, "kept"
         if mb_aa:
@@ -138,13 +195,17 @@ def plan_album(rules: Rules, rec: dict, root: str, taken: set, dest_root: str | 
             flags.append("no Album Artist and no MusicBrainz match; used the Artist tag")
     if not comp and not ov.get("albumartist") and a["duo_credits"] == "first" and DUO_SPLIT.search(aa or ""):
         aa, aa_why = first_artist(aa, (best or {}).get("artists")), "first credited artist"
+    if not comp and not ov.get("albumartist") and a["featured_artists"] in ("title", "drop") and FEAT_SPLIT.search(aa or ""):
+        aa, aa_why = FEAT_SPLIT.split(aa)[0].strip(), "guest credit removed from Album Artist"
+    aa = rules.text(aa)
     if spell(aa) != aa:
         aa, aa_why = spell(aa), "spelling override"
 
-    if len({f.get("album") for f in files if f.get("album")}) > 1:
+    if fill_only and not ov.get("album") and len({f.get("album") for f in files if f.get("album")}) > 1:
         flags.append("tracks disagree on the album name")
-    album = ov.get("album") or pick(most_common(f.get("album") for f in files), (best or {}).get("album")) \
+    album = rules.text(ov.get("album")) or pick(most_common(f.get("album") for f in files), (best or {}).get("album")) \
         or os.path.basename(rec["dir"])
+    album = rules.text(album)
 
     file_year = most_common(f.get("year") for f in files)
     mb_year = best and (best.get("original_year") or best.get("year"))
@@ -160,8 +221,18 @@ def plan_album(rules: Rules, rec: dict, root: str, taken: set, dest_root: str | 
     disctotal = (best or {}).get("mediums") or most_common(f.get("disctotal") for f in files) or 1
     unmatched = [f["path"] for f in files if best and f["path"] not in mapping]
     if unmatched:
-        flags.append(f"{len(unmatched)} file(s) not matched to a MusicBrainz track")
+        msg = f"{len(unmatched)} file(s) not on the MusicBrainz release; they get the album's tags and keep their own titles"
+        (notes if len(unmatched) * 2 <= len(files) else flags).append(msg)
 
+    # Track count per disc: the larger of MusicBrainz's count, the files present and the highest
+    # track number, so bonus tracks don't end up with "11 of 10" or an empty total.
+    disc_tracks = collections.defaultdict(int)
+    for f in files:
+        t = mapping.get(f["path"]) or {}
+        dn = pick(f.get("disc"), t.get("medium")) or 1
+        disc_tracks[dn] = max(disc_tracks[dn], t.get("medium_total") or 0,
+                              sum(1 for g in files if (pick(g.get("disc"), (mapping.get(g["path"]) or {}).get("medium")) or 1) == dn),
+                              int(pick(f.get("track"), t.get("medium_index")) or 0))
     out_files = []
     for f in files:
         t = mapping.get(f["path"]) or {}
@@ -192,11 +263,12 @@ def plan_album(rules: Rules, rec: dict, root: str, taken: set, dest_root: str | 
                 artist = aa
             elif a["featured_artists"] == "drop" and FEAT_SPLIT.search(artist or ""):
                 artist = FEAT_SPLIT.split(artist)[0].strip()
-        artist = spell(artist)
+        artist = spell(rules.text(artist))
+        title = rules.text(title)
         new = {
             "title": title, "artist": artist, "albumartist": aa, "album": album, "year": year,
             "track": pick(f.get("track"), t.get("medium_index") or t.get("index")),
-            "tracktotal": pick(f.get("tracktotal"), t.get("medium_total")),
+            "tracktotal": pick(f.get("tracktotal"), disc_tracks.get(pick(f.get("disc"), t.get("medium")) or 1)),
             "disc": pick(f.get("disc"), t.get("medium")) or 1,
             "disctotal": pick(f.get("disctotal"), disctotal),
         }
@@ -241,11 +313,32 @@ def plan_album(rules: Rules, rec: dict, root: str, taken: set, dest_root: str | 
         "new_dir": os.path.dirname(out_files[0]["new_path"]) if out_files else None,
         "match": f"{best['artist']} - {best['album']} ({best.get('year')})" if best else "",
         "release_id": (best or {}).get("album_id"),
-        "distance": rec["candidates"][0]["distance"] if rec.get("candidates") else None,
+        "distance": effective_distance(best, rules["matching"]) if best else (rec["candidates"][0]["distance"] if rec.get("candidates") else None),
         "confidence": conf or "none", "auto": auto, "compilation": bool(comp),
         "albumartist": aa, "albumartist_rule": aa_why, "genre": genre, "genre_from": f"{gsrc}: {graw}" if genre else "",
-        "year": year, "year_note": year_note, "flags": flags, "files": out_files,
+        "year": year, "year_note": year_note, "flags": flags, "notes": notes, "files": out_files,
     }
+
+
+def plan_as_is(rules: Rules, rec: dict, root: str, taken: set, dest_root, ov) -> dict:
+    """album_overrides[...].as_is: keep every tag exactly as it is; only move the folder (as a whole,
+    with its own file names) under its Album Artist in the destination."""
+    files = rec["files"]
+    aa = rules.spell(ov.get("albumartist") or most_common(f.get("albumartist") for f in files)
+                     or most_common(f.get("artist") for f in files) or "Unknown Artist")
+    dest = dest_root or rules["files"]["destination"] or root
+    new_dir = os.path.join(dest, sanitize(aa), sanitize(os.path.basename(rec["dir"]))) if rules["files"]["organize"] \
+        else os.path.join(root, rec["dir"])
+    out = []
+    for f in files:
+        p = os.path.join(new_dir, os.path.basename(f["path"]))
+        taken.add(p.lower())
+        out.append({"path": f["path"], "new_path": p, "changes": {}, "tags": {}})
+    return {"dir": rec["dir"], "signature": rec.get("signature"), "new_dir": new_dir, "match": "", "release_id": None,
+            "distance": None, "confidence": "kept as-is", "auto": True, "compilation": False, "albumartist": aa,
+            "albumartist_rule": "kept as-is", "genre": most_common(f.get("genre") for f in files), "genre_from": "kept as-is",
+            "year": most_common(f.get("year") for f in files), "year_note": "", "flags": [],
+            "notes": [ov.get("why") or "kept as-is by album exception"], "files": out}
 
 
 def plan(rules: Rules, scan_jsonl: str, root: str, dest_root: str | None = None) -> dict:

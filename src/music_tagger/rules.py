@@ -31,7 +31,7 @@ DEFAULT_GENRE_MAP = [
     [r"bluegrass|country", "Country"],
     [r"\bjazz\b|swing|bebop|big band", "Jazz"],
     [r"\bblues\b", "Blues"],
-    [r"classical|baroque|opera|orchestral|symphon|chamber", "Classical"],
+    [r"classical|baroque|\bopera\b|orchestral|symphon", "Classical"],
     [r"k.?pop|j.?pop|synth.?pop|electropop|dance.?pop|^pop$|teen pop", "Pop"],
     [r"electronic|electronica|\belectro\b|house|techno|trance|\bedm\b|dubstep|drum (and|&|n) bass|downtempo|ambient|idm|synthwave|darkwave", "Electronic"],
     [r"new age|meditation|relaxation", "New Age"],
@@ -65,14 +65,20 @@ DEFAULTS = {
         "map": DEFAULT_GENRE_MAP,
         "ignore": DEFAULT_IGNORE,
         "sources": ["existing", "musicbrainz", "lastfm_album", "lastfm_artist"],
+        "priority": ["Holiday", "Soundtrack"],
+        "fallback": [],
+        "use_release_type": True,
+        "tree": "beets",
         "min_lastfm_weight": 10,
         "keep_unmapped_existing": False,
     },
+    "punctuation": "keep",
     "year": "fill",
     "matching": {
         "max_distance": 0.25,
         "high_confidence": 0.12,
         "rival_margin": 0.05,
+        "partial_albums": True,
         "auto_apply": "high",
     },
     "files": {
@@ -94,12 +100,46 @@ CHOICES = {
     ("artists", "spelling"): {"musicbrainz", "keep"},
     ("compilations", "track_artist"): {"performer", "album_artist"},
     ("year",): {"fill", "original"},
+    ("punctuation",): {"keep", "ascii"},
     ("matching", "auto_apply"): {"high", "medium", "none"},
+    ("genres", "tree"): {"beets", "none"},
     ("files", "mode"): {"move", "copy"},
     ("files", "id3_version"): {3, 4},
 }
-OVERRIDE_KEYS = {"albumartist", "artist", "album", "year", "genre", "compilation", "performers_to_comment",
+OVERRIDE_KEYS = {"albumartist", "artist", "album", "year", "genre", "compilation", "performers_to_comment", "as_is",
+                 "replace_tags",
                  "musicbrainz_release", "skip", "why"}
+
+
+ASCII_PUNCT = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-",
+                             "\u2015": "-", "\u2212": "-", "\u2018": "'", "\u2019": "'", "\u201b": "'",
+                             "\u2032": "'", "\u201c": '"', "\u201d": '"', "\u00a0": " "})
+
+
+def load_genre_tree() -> dict:
+    """{genre: parent} from beets' genre tree (about 800 genres under 21 top-level ones, derived from
+    Wikipedia). Empty if beets isn't installed."""
+    try:
+        import os
+        import yaml
+        import beetsplug.lastgenre as lg
+        tree = yaml.safe_load(open(os.path.join(os.path.dirname(lg.__file__), "genres-tree.yaml")))
+    except Exception:
+        return {}
+    parent = {}
+
+    def walk(node, up):
+        if isinstance(node, list):
+            for x in node:
+                walk(x, up)
+        elif isinstance(node, dict):
+            for k, v in node.items():
+                parent.setdefault(str(k).lower(), up)
+                walk(v, str(k).lower())
+        else:
+            parent.setdefault(str(node).lower(), up)
+    walk(tree, None)
+    return parent
 
 
 class RulesError(ValueError):
@@ -147,6 +187,11 @@ class Rules:
             if bad:
                 raise RulesError(f"album_overrides['{name}']: unknown key(s) {sorted(bad)}. Valid: {sorted(OVERRIDE_KEYS)}")
         g = cfg["genres"]
+        for key in ("priority", "fallback"):
+            for pg in g[key]:
+                if pg not in g["main_genres"]:
+                    raise RulesError(f"genres.{key} lists '{pg}', which isn't in genres.main_genres")
+        self.tree_parent = load_genre_tree() if g["tree"] == "beets" else {}
         self.genre_map = []
         for pattern, genre in g["map"]:
             if genre is not None and genre not in g["main_genres"]:
@@ -158,7 +203,18 @@ class Rules:
     def __getitem__(self, key):
         return self.cfg[key]
 
+    def _direct(self, raw: str) -> str | None:
+        for main in self.cfg["genres"]["main_genres"]:
+            if raw.lower() == main.lower():
+                return main
+        for rx, genre in self.genre_map:
+            if rx.search(raw):
+                return genre
+        return None
+
     def map_genre(self, raw: str | None) -> str | None:
+        """Raw tag -> main genre: exact name, then the user's map, then (if enabled) walk up the
+        genre tree until an ancestor maps. A map entry of null stops the walk (ambiguous on purpose)."""
         raw = (raw or "").strip()
         if not raw or any(rx.search(raw) for rx in self.ignore):
             return None
@@ -168,7 +224,22 @@ class Rules:
         for rx, genre in self.genre_map:
             if rx.search(raw):
                 return genre
+        node, seen = raw.lower(), set()
+        while node in self.tree_parent and node not in seen:
+            seen.add(node)
+            node = self.tree_parent[node]
+            if node is None:
+                break
+            g = self._direct(node)
+            if g:
+                return g
         return None
+
+    def text(self, value):
+        """Apply the punctuation option to a text tag value."""
+        if not isinstance(value, str) or self.cfg["punctuation"] != "ascii":
+            return value
+        return value.translate(ASCII_PUNCT).replace("\u2026", "...")
 
     def spell(self, name: str | None) -> str | None:
         if not name:

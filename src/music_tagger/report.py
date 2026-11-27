@@ -78,7 +78,8 @@ def write_report(plan: dict, out_dir: str) -> str:
                 f"<span class=mut>· {_e(a['genre'] or 'no genre')} · {_e(a['year'])} · {a['confidence']} confidence · "
                 f"{nchg}/{len(a['files'])} tracks change</span>" + (" <span class=warn>· review</span>" if a["flags"] else ""))
         body = [f"<p class=mut>Was <code>{_e(a['dir'])}</code>. Match: {_e(a['match']) or 'none'}. "
-                f"Album artist: {_e(a['albumartist'])} ({_e(a['albumartist_rule'])}). Genre from {_e(a['genre_from']) or '-'}.</p>"]
+                f"Album artist: {_e(a['albumartist'])} ({_e(a['albumartist_rule'])}). Genre from {_e(a['genre_from']) or '-'}."
+                f"{' ' + _e('; '.join(a.get('notes', []))).capitalize() + '.' if a.get('notes') else ''}</p>"]
         body.append("<table><tr><th>Track</th><th>Changes</th></tr>")
         for f in a["files"]:
             ch = [f"{_e(k)}: <span class=old>{_e(o)}</span> → {_e(n)}" for k, (o, n) in f["changes"].items()]

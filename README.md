@@ -64,11 +64,15 @@ Everything is an option in a YAML (or JSON) file. Leave out what you don't care 
 | `artists.spelling` / `spelling_overrides` | `musicbrainz` / `{}` | One spelling per artist, with your exceptions |
 | `compilations.track_artist` | `performer` | On compilations, keep each track's performer or use the Album Artist |
 | `genres.main_genres` / `genres.map` | 19 common genres | Your genre list, and how sub-genres roll up into it |
+| `genres.tree` | `beets` | Roll anything `map` misses up beets' ~800-genre tree (from Wikipedia) to your list |
+| `genres.priority` / `genres.fallback` | `[Holiday, Soundtrack]` / `[]` | Genres that always win, and genres used only when nothing else fits |
+| `punctuation` | `keep` | `ascii` turns MusicBrainz's typographic hyphens and quotes into plain ones, so names don't split |
+| `matching.partial_albums` | `true` | Judge a folder with a few songs from an album on the songs it has |
 | `year` | `fill` | Fill empty years, or replace reissue years with the original |
 | `matching.auto_apply` | `high` | What the nightly mode may change without asking |
 | `files.path_template` | `{albumartist}/{album}/{disc_track} {title}` | Folder and file naming |
 | `files.mode` / `destination` | `move` / in place | Reorganize in place, or build a tagged copy elsewhere |
-| `album_overrides` | `{}` | Per-album exceptions (force a release, artist, genre, or skip it) |
+| `album_overrides` | `{}` | Per-album exceptions: force a release, artist or genre, replace bad tags, keep an album as-is, or skip it |
 
 [examples/one-artist-everywhere.yaml](examples/one-artist-everywhere.yaml) is a complete profile for people who listen across apps and devices that group music differently. Artist always equals Album Artist, compilations keep their performers, Rap and Hip Hop stay separate genres, and tags and art are iPod-friendly.
 

@@ -55,10 +55,25 @@ genres:
   # ignore: ["^\\d0s$", "seen live"]
   # Where genres come from, in order. existing = the album's own genre tag (if it has a single one).
   sources: [existing, musicbrainz, lastfm_album, lastfm_artist]
+  # If any genre from a source maps to one of these, it wins over that source's top genre
+  # (a Christmas album whose most-voted tag is "blues rock" still goes to Holiday).
+  priority: [Holiday, Soundtrack]
+  # Genres used only when nothing else fits (e.g. [Soundtrack] so a K-pop soundtrack stays Pop).
+  fallback: []
+  # beets = also roll tags up through beets' genre tree (~800 genres under 21 top-level ones, from
+  # Wikipedia) when `map` doesn't cover them: "zydeco" climbs to "folk". none = only use `map`.
+  tree: beets
+  # Also treat MusicBrainz release types as genre hints (a release typed "soundtrack" counts as one
+  # even if nobody voted for that genre). They're checked first, so with `priority` they win.
+  use_release_type: true
   # Ignore Last.fm tags weaker than this (0-100).
   min_lastfm_weight: 10
   # If nothing maps to a main genre, keep the existing genre tag instead of flagging the album.
   keep_unmapped_existing: false
+
+# ascii = turn typographic punctuation (‐ – — ’ “ ”) into plain - ' " in names and titles, so
+# "Wu‐Tang Clan" (as MusicBrainz spells it) and "Wu-Tang Clan" are the same artist. keep = leave it.
+punctuation: keep
 
 # fill = only fill an empty year. original = also replace a reissue year with the original release year.
 year: fill
@@ -70,6 +85,9 @@ matching:
   high_confidence: 0.12
   # If a different album scores within this margin of the best one, it's flagged for review instead.
   rival_margin: 0.05
+  # Folders with only some of an album's songs: judge the match on the songs you have instead of
+  # penalizing the missing ones. Partial albums are capped at medium confidence.
+  partial_albums: true
   # What `run --apply` may change without asking: high, medium, or none.
   auto_apply: high
 
@@ -93,8 +111,11 @@ files:
   move_extras: [.jpg, .jpeg, .png, .gif, .pdf, .cue, .log]
 
 # Per-album exceptions, keyed by the album folder relative to the library (as shown in the report).
+# Organizing moves folders, so `apply` prints each key's new name afterwards: update them here.
 # Keys: albumartist, artist, album, year, genre, compilation, performers_to_comment,
-#       musicbrainz_release (force a specific release ID), skip (leave this album alone), why.
+#       musicbrainz_release (force a specific release ID), replace_tags (MusicBrainz values replace this
+#       album's existing tags, for badly tagged albums; pair it with musicbrainz_release), as_is (keep every tag, just move the folder
+#       under its Album Artist), skip (leave this album completely alone), why.
 album_overrides: {}
 #  "Soundtracks/Big Movie (Original Soundtrack)":
 #    albumartist: Big Movie

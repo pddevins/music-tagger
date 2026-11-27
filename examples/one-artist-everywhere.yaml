@@ -19,7 +19,10 @@ compilations:
   track_artist: performer        # soundtracks and genre collections keep each track's performer
   set_compilation_flag: true
 
+punctuation: ascii              # "Wu‐Tang Clan" and "Wu-Tang Clan" are one artist
+
 genres:
+  priority: [Christmas, Soundtrack]
   main_genres: [Rock, Classic Rock, Alternative, Heavy Metal, Punk, Pop, Hip Hop, Rap, R&B, Electronic,
                 Folk, World, Soundtrack, Christmas, New Age]
   map:
