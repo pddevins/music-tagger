@@ -10,10 +10,12 @@ import shutil
 import time
 import urllib.request
 
+from . import __version__
+
 TAG_FIELDS = ["title", "artist", "albumartist", "album", "year", "genre", "track", "tracktotal", "disc",
               "disctotal", "comp", "comments", "mb_albumid", "mb_trackid"]
 COVER_NAMES = ("cover", "folder", "front", "album", "albumart")
-USER_AGENT = "music-tagger/0.1 ( https://github.com/ )"
+USER_AGENT = f"music-tagger/{__version__} ( https://github.com/pddevins/music-tagger )"
 
 
 def _mediafile(path, id3_version):

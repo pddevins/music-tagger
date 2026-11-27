@@ -30,7 +30,7 @@ Requires Python 3.10+, plus `fpcalc` (Chromaprint) for audio fingerprints. Finge
 # Debian/Ubuntu: sudo apt install libchromaprint-tools     Fedora: sudo dnf install chromaprint-tools
 # macOS: brew install chromaprint
 python3 -m venv ~/.venvs/music-tagger
-~/.venvs/music-tagger/bin/pip install git+https://github.com/<you>/music-tagger
+~/.venvs/music-tagger/bin/pip install git+https://github.com/pddevins/music-tagger
 ```
 
 ## Quick start

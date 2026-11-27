@@ -25,6 +25,10 @@ classifiers = [
   "Programming Language :: Python :: 3",
 ]
 
+[project.urls]
+Homepage = "https://github.com/pddevins/music-tagger"
+Issues = "https://github.com/pddevins/music-tagger/issues"
+
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 
