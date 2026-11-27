@@ -97,6 +97,7 @@ DEFAULTS = {
         "name_template": "{track:02d} - {title}",
         "originals": "archive",
         "archive_dir": None,
+        "archive_days": None,
     },
     "mirror": {
         "format": "mp3",
@@ -221,6 +222,9 @@ class Rules:
             self.genre_map.append((re.compile(pattern, re.I), genre))
         self.ignore = [re.compile(p, re.I) for p in g["ignore"]]
         self.spelling = {k.lower(): v for k, v in cfg["artists"]["spelling_overrides"].items()}
+        days = cfg["cue"]["archive_days"]
+        if days is not None and (isinstance(days, bool) or not isinstance(days, int) or days < 1):
+            raise RulesError(f"cue.archive_days must be a whole number of days (1 or more) or null, not {days!r}")
         bad = set(cfg["files"]["art_sources"]) - {"folder", "coverartarchive", "coverartarchive_group", "itunes"}
         if bad:
             raise RulesError(f"files.art_sources: unknown source(s) {sorted(bad)}")

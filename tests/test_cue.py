@@ -94,7 +94,9 @@ def test_split_is_sample_exact(tmp_path, codec, extra, bits):
     one = MediaFile(str(album / names[0]))
     assert one.rg_track_gain == pytest.approx(-7.91) and one.rg_album_gain == pytest.approx(-8.0)
     assert MediaFile(str(album / names[2])).isrc == "USABC2000001"
-    assert sorted(os.listdir(tmp_path / "archive" / "Band - Album")) == sorted([image.name, "Band - Album.cue"])
+    import datetime as dt
+    day = dt.date.today().isoformat()
+    assert sorted(os.listdir(tmp_path / "archive" / day / "Band - Album")) == sorted([image.name, "Band - Album.cue"])
 
 
 @needs_ffmpeg
@@ -137,10 +139,28 @@ def test_failed_verification_keeps_the_image(tmp_path, monkeypatch):
     assert sorted(os.listdir(tmp_path)) == ["Band - Album.cue", "Band - Album.flac"]
 
 
+def test_purge_archive_only_removes_old_dated_folders(tmp_path):
+    import datetime as dt
+    today = dt.date(2026, 12, 31)
+    for name in ("2026-11-30", "2026-12-01", "2026-12-31", "not-a-date", "2026-13-45"):
+        (tmp_path / name / "Album").mkdir(parents=True)
+        (tmp_path / name / "Album" / "image.flac").write_bytes(b"x")
+    (tmp_path / "2026-01-01").write_text("a file, not a folder")
+    removed = C.purge_archive(str(tmp_path), 30, today=today, log=lambda *_: None)
+    assert removed == ["2026-11-30"]
+    assert sorted(os.listdir(tmp_path)) == ["2026-01-01", "2026-12-01", "2026-12-31", "2026-13-45", "not-a-date"]
+    assert C.purge_archive(str(tmp_path), None, today=today) == []
+    assert C.purge_archive(str(tmp_path / "missing"), 30, today=today) == []
+
+
 def test_rules_validate_cue_options():
     assert R.load(None)["cue"]["split"] is True
     with pytest.raises(R.RulesError):
-        R.Rules(dict(R.load(None).cfg, cue={"split": True, "name_template": "x", "originals": "keep", "archive_dir": None}))
+        R.Rules(dict(R.load(None).cfg, cue={"split": True, "name_template": "x", "originals": "keep", "archive_dir": None, "archive_days": None}))
+    for bad in (0, -5, "30", True, 1.5):
+        with pytest.raises(R.RulesError):
+            R.Rules(dict(R.load(None).cfg, cue=dict(R.load(None)["cue"], archive_days=bad)))
+    assert R.Rules(dict(R.load(None).cfg, cue=dict(R.load(None)["cue"], archive_days=30)))["cue"]["archive_days"] == 30
 
 
 def test_run_flags_files_that_clash_with_the_library(tmp_path, monkeypatch, capsys):

@@ -138,12 +138,16 @@ def cmd_run(a):
                 k = os.path.relpath(target, a.library) if target.startswith(os.path.abspath(a.library)) else key_prefix + al["dir"]
                 sigs[k] = album_signature(audio)
 
+    purged = []
+    if r["cue"]["originals"] == "archive":
+        from .cue import purge_archive
+        purged = purge_archive(_archive_dir(r, a.state), r["cue"]["archive_days"])
     if a.incoming and os.path.isdir(a.incoming):
         process(a.incoming, a.library, "incoming:")
     process(a.library, None, "")
     json.dump(sigs, open(sig_path, "w"), indent=1)
     json.dump(review, open(os.path.join(a.state, "review.json"), "w"), indent=1)
-    print(json.dumps({"applied": applied, "needs_review": len(review)}, indent=2))
+    print(json.dumps({"applied": applied, "needs_review": len(review), "cue_archive_purged": purged}, indent=2))
     for item in review:
         print(f"review: {item['folder']}: {'; '.join(item['why'])}")
     print(f"needs_review: {len(review)}")

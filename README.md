@@ -107,7 +107,7 @@ music-tagger split-cue ~/Music-incoming               # split, then archive each
 - Every cut is sample-exact, and the tracks keep the image's sample rate and bit depth (FLAC out, from FLAC, WAV, AIFF, APE or WavPack in).
 - Titles, performers, track numbers, date, genre, ISRCs and ReplayGain come from the cue sheet.
 - Before the image is moved, the tracks' decoded audio is compared with the image's, sample for sample. If anything differs, the tracks are deleted and the image stays put.
-- The image and cue sheet are archived to `STATE_DIR/cue-originals` (or `cue.archive_dir`), or deleted with `cue.originals: delete`.
+- The image and cue sheet are archived to `STATE_DIR/cue-originals/YYYY-MM-DD/` (or `cue.archive_dir`), or deleted with `cue.originals: delete`. Set `cue.archive_days: 30` to have `run` delete archived images after 30 days.
 
 ## A converted copy for older devices
 

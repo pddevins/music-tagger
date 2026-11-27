@@ -125,8 +125,11 @@ cue:
   name_template: "{track:02d} - {title}"
   # After a verified split: archive = move the image and cue sheet to archive_dir; delete = remove them.
   originals: archive
-  # null = STATE_DIR/cue-originals. The album's folder path is kept inside it.
+  # null = STATE_DIR/cue-originals. Each split goes in a dated folder: archive_dir/YYYY-MM-DD/<album folder>.
   archive_dir: null
+  # Each `run` deletes dated folders older than this many days. null = keep them forever.
+  # Only YYYY-MM-DD folders are deleted; anything else in archive_dir is left alone.
+  archive_days: null
 
 # `music-tagger mirror SOURCE DEST` keeps a converted copy of the library for devices that can't play
 # your masters (older iPods can't play FLAC). Lossless files are converted, files in copy_formats are

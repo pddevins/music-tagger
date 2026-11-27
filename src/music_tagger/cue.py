@@ -13,13 +13,15 @@ long song. This module turns the image into separate tracks:
   sheet; other tags and embedded cover art come from the image file.
 - Before the image is touched, the decoded audio of the new tracks is checked against the image:
   every sample has to match. If anything differs, the new tracks are deleted and the image stays.
-- After a verified split the image and its cue sheet are archived (or deleted, if the user's rules
-  say so).
+- After a verified split the image and its cue sheet are archived in a dated folder
+  (archive_dir/YYYY-MM-DD/...), or deleted if the user's rules say so. With `archive_days` set, `run`
+  deletes dated folders older than that; anything else in archive_dir is never touched.
 
 A cue sheet can also be embedded in a FLAC file's CUESHEET tag; that works the same way.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import re
@@ -360,8 +362,8 @@ def split_image(image: dict, name_template: str = "{track:02d} - {title}", log=p
         raise
 
 
-def dispose_originals(image: dict, mode: str, archive_dir: str | None, rel_folder: str, log=print):
-    """After a verified split: move the image and its cue sheet to archive_dir/rel_folder, or delete them."""
+def dispose_originals(image: dict, mode: str, archive_dir: str | None, rel_folder: str, log=print, today=None):
+    """After a verified split: move the image and its cue sheet to archive_dir/<today>/rel_folder, or delete them."""
     paths = list(dict.fromkeys(p for p in image["audio"] if p))
     if image["cue"]:
         paths.append(image["cue"])
@@ -370,7 +372,7 @@ def dispose_originals(image: dict, mode: str, archive_dir: str | None, rel_folde
             os.remove(p)
         log(f"  deleted the image and cue sheet ({len(paths)} file(s))")
         return
-    dest = os.path.join(archive_dir, rel_folder)
+    dest = os.path.join(archive_dir, (today or dt.date.today()).isoformat(), rel_folder)
     os.makedirs(dest, exist_ok=True)
     for p in paths:
         target = os.path.join(dest, os.path.basename(p))
@@ -381,6 +383,28 @@ def dispose_originals(image: dict, mode: str, archive_dir: str | None, rel_folde
             n += 1
         shutil.move(p, target)
     log(f"  archived the image and cue sheet in {dest}")
+
+
+def purge_archive(archive_dir: str | None, days: int | None, today=None, log=print) -> list[str]:
+    """Delete archive_dir/YYYY-MM-DD folders more than `days` days old. Only folders named like a date
+    are considered, so nothing else that lives in archive_dir is ever removed."""
+    if days is None or not archive_dir or not os.path.isdir(archive_dir):
+        return []
+    today = today or dt.date.today()
+    removed = []
+    for name in sorted(os.listdir(archive_dir)):
+        path = os.path.join(archive_dir, name)
+        if not (re.fullmatch(r"\d{4}-\d{2}-\d{2}", name) and os.path.isdir(path)):
+            continue
+        try:
+            day = dt.date.fromisoformat(name)
+        except ValueError:
+            continue
+        if (today - day).days > days:
+            shutil.rmtree(path)
+            removed.append(name)
+            log(f"  deleted archived cue images from {name} (older than {days} days)")
+    return removed
 
 
 def split_all(root: str, cfg: dict, archive_dir: str | None, dry_run: bool = False, skip=("_Incoming",), log=print) -> dict:
