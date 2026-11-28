@@ -110,7 +110,10 @@ def cmd_run(a):
         if not todo:
             return
         scan_path = os.path.join(run_dir, f"scan-{key_prefix.strip(':') or 'library'}.jsonl")
-        scan(root, scan_path, a.state, todo, not a.no_fingerprint, not a.no_lastfm, r["album_overrides"])
+        unreadable = {}
+        scan(root, scan_path, a.state, todo, not a.no_fingerprint, not a.no_lastfm, r["album_overrides"], failed=unreadable)
+        for rel, why in unreadable.items():
+            review.append({"folder": os.path.join(root, rel), "why": [why]})
         if not os.path.exists(scan_path):
             return
         root_abs = os.path.abspath(root)

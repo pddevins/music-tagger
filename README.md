@@ -99,6 +99,7 @@ music-tagger run ~/Music --incoming ~/Music-incoming --rules my-rules.yaml --app
 - Albums you've edited since the last run get your rules re-applied.
 - Anything low-confidence is left alone and listed in `review.json`.
 - A new rip whose file name is already taken in the library isn't filed. It's listed for review, so you can keep one copy and delete the other.
+- An album with a file that can't be read as audio (a truncated download, or a copy that came out zero-filled) is skipped and listed for review. Nothing in that folder is changed, and the rest of the run carries on. Copy the damaged file again and the next run picks the album up.
 - With `cue.archive_days` set, archived cue images older than that are deleted.
 - The last lines of output are `needs_review: N` and one `review:` line per album, ready to pipe into a notification (ntfy, email, Slack).
 

@@ -192,3 +192,40 @@ def test_run_flags_files_that_clash_with_the_library(tmp_path, monkeypatch, caps
     review = json.load(open(tmp_path / "state/review.json"))
     assert len(review) == 1 and "already has a file with the same name" in review[0]["why"][0]
     assert "needs_review: 1" in capsys.readouterr().out
+
+
+def test_run_flags_unreadable_files_and_keeps_going(tmp_path, monkeypatch, capsys):
+    """A zero-filled or truncated file sends its album to review; the other albums are still processed."""
+    import json
+    from music_tagger import cli, plan as P, scan as S
+    lib, inc = tmp_path / "lib", tmp_path / "inc"
+    lib.mkdir(); (inc / "bad").mkdir(parents=True); (inc / "good").mkdir()
+    (inc / "bad/01 - One.flac").write_bytes(b"\0" * 4096)
+    (inc / "good/01 - One.flac").write_bytes(b"x")
+    class FakeScanner:
+        def __init__(self, *a): pass
+        def scan_album(self, root, folder, files, release_id=None):
+            if folder.endswith("bad"):
+                raise S.UnreadableFiles([("01 - One.flac", ValueError("not a valid FLAC file"))])
+            return {"dir": os.path.relpath(folder, root), "files": [], "candidates": [], "error": None}
+    monkeypatch.setattr(S, "Scanner", FakeScanner)
+    planned = []
+    def fake_plan(rules, scan_path, root, dest, cue_dirs=()):
+        planned.extend(json.loads(l)["dir"] for l in open(scan_path))
+        return {"root": root, "albums": [], "summary": {}}
+    monkeypatch.setattr(P, "plan", fake_plan)
+    monkeypatch.setattr("music_tagger.report.write_report", lambda *a, **k: None)
+    cli.main(["run", str(lib), "--incoming", str(inc), "--state", str(tmp_path / "state"), "--no-lastfm", "--no-fingerprint"])
+    assert planned == ["good"]
+    review = json.load(open(tmp_path / "state/review.json"))
+    assert [r["folder"] for r in review] == [str(inc / "bad")]
+    assert "can't be read as audio (01 - One.flac)" in review[0]["why"][0]
+    assert "needs_review: 1" in capsys.readouterr().out
+
+
+def test_scan_album_reports_unreadable_files(tmp_path):
+    pytest.importorskip("beets")
+    from music_tagger import scan as S
+    (tmp_path / "01 - One.flac").write_bytes(b"\0" * 4096)
+    with pytest.raises(S.UnreadableFiles, match=r"1 file\(s\) can't be read as audio \(01 - One.flac\)"):
+        S.Scanner.scan_album(None, str(tmp_path.parent), str(tmp_path), [str(tmp_path / "01 - One.flac")])

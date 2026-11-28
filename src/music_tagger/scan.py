@@ -113,7 +113,14 @@ class Scanner:
         from beets.autotag.match import tag_album
         from beets.autotag.source import Source
         from beets.library import Item
-        items = [Item.from_path(p) for p in files]
+        items, bad = [], []
+        for p in files:
+            try:
+                items.append(Item.from_path(p))
+            except Exception as e:  # truncated download, zero-filled copy, wrong extension
+                bad.append((os.path.basename(p), e))
+        if bad:
+            raise UnreadableFiles(bad)
         rec = {"dir": os.path.relpath(folder, root), "signature": album_signature(files), "files": [], "error": None}
         for it in items:
             rec["files"].append({"path": _ser(it.path), **{k: _ser(it.get(k)) for k in FIELDS}})
@@ -134,10 +141,20 @@ class Scanner:
         return rec
 
 
+class UnreadableFiles(Exception):
+    """One or more files in an album folder can't be read as audio."""
+    def __init__(self, bad):
+        self.bad = bad
+        names = ", ".join(n for n, _ in bad[:3]) + (f" and {len(bad) - 3} more" if len(bad) > 3 else "")
+        super().__init__(f"{len(bad)} file(s) can't be read as audio ({names}): the file is damaged or "
+                         "incomplete, so copy it again from the source. Nothing in this folder was changed")
+
+
 def scan(root: str, out_path: str, state_dir: str, only: list[str] | None = None, fingerprint=True,
-         lastfm=True, overrides: dict | None = None, log=print) -> int:
+         lastfm=True, overrides: dict | None = None, log=print, failed: dict | None = None) -> int:
     """Scan every album folder under root (or only the given relative folders). Resumable: folders
-    already in out_path are skipped."""
+    already in out_path are skipped. A folder with unreadable files is skipped and logged, and its
+    reason is put in `failed` (relative folder -> reason) when given."""
     scanner = Scanner(state_dir, fingerprint, lastfm)
     done = set()
     if os.path.exists(out_path):
@@ -151,7 +168,13 @@ def scan(root: str, out_path: str, state_dir: str, only: list[str] | None = None
             ov = (overrides or {}).get(rel, {})
             if ov.get("skip"):
                 continue
-            rec = scanner.scan_album(root, folder, files, ov.get("musicbrainz_release"))
+            try:
+                rec = scanner.scan_album(root, folder, files, ov.get("musicbrainz_release"))
+            except UnreadableFiles as e:
+                log(f"{rel}: skipped, {e}")
+                if failed is not None:
+                    failed[rel] = str(e)
+                continue
             out.write(json.dumps(rec) + "\n"); out.flush()
             top = rec["candidates"][0] if rec["candidates"] else None
             log(f"{rel}: {len(files)} tracks, best match "
