@@ -162,6 +162,8 @@ mirror:
 #       cover (path or URL of a cover image to embed), musicbrainz_release (force a release ID), replace_tags (MusicBrainz values replace this
 #       album's existing tags, for badly tagged albums; pair it with musicbrainz_release), as_is (keep every tag, just move the folder
 #       under its Album Artist), skip (leave this album completely alone), why.
+# Picks made on the review page (music-tagger serve) are kept separately, in STATE_DIR/choices.json, and
+# work the same way. A pin here wins over a pick from the page.
 album_overrides: {}
 #  "Soundtracks/Big Movie (Original Soundtrack)":
 #    albumartist: Big Movie

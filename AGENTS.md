@@ -62,7 +62,8 @@ music-tagger run LIBRARY --incoming INCOMING --rules RULES --state STATE_DIR --a
 ```
 
 - **What it changes:** it only applies albums that are high confidence (per `matching.auto_apply`) and have no review flags. Everything else is listed in `STATE_DIR/review.json` and in the `review:` output lines.
-- **Acting on a review line:** the reason says what to do. `medium confidence: matched ...` names the release it picked and why it stopped: check that release, then apply the plan for that folder (`apply STATE_DIR/runs/<run>/plan-incoming.json --only FOLDER`) or pin the right release in `album_overrides`. `can't be read as audio` means the user has to copy the file again. `MusicBrainz lookup failed` fixes itself on the next run.
+- **Acting on a review line:** the reason says what to do. `medium confidence: matched ...` names the release it picked and why it stopped. Check that release with the user, then file it with `music-tagger choose FOLDER --release MBID --library LIBRARY --incoming INCOMING --rules RULES --state STATE_DIR` (or `--keep-tags`, or `--leave`). That's what the review page runs, so the choice is remembered the same way. `can't be read as audio` means the user has to copy the file again. `MusicBrainz lookup failed` fixes itself on the next run.
+- **Review page and buttons:** `music-tagger serve` lets the user do the same from a browser, and `music-tagger notify` puts buttons for simple picks on ntfy notifications. If the user wants that, set `serve` up as a service with the same `--state`, `--rules` and `--incoming` as the nightly `run`, and keep it off the public internet (home network or Tailscale only). Never share `STATE_DIR/serve-token`.
 - **Notifications:** wire `needs_review: N` into whatever the user uses (ntfy, email, a chat webhook) and schedule it with cron or a systemd timer.
 
 Whole-album images (one file plus a `.cue` sheet) are split into tracks by `run` before tagging, then named from MusicBrainz (`cue.prefer_musicbrainz`), and filed automatically when every track length matches the release (`cue.length_tolerance`). To do it on its own, use `music-tagger split-cue FOLDER --dry-run` first, then without `--dry-run`. If a split fails verification the image is left untouched and the folder shows up for review: tell the user, don't split it another way.
@@ -87,6 +88,9 @@ Whole-album images (one file plus a `.cue` sheet) are split into tracks by `run`
 - `src/music_tagger/apply.py`: the only module that writes music files in place, plus `undo`.
 - `src/music_tagger/cue.py`: splits whole-album images into tracks (writes the new tracks next to the image, then archives or deletes the image only after verifying them).
 - `src/music_tagger/mirror.py`: builds the converted copy (writes only inside its destination).
+- `src/music_tagger/choices.py`: the user's picks (`choices.json`), the albums waiting for review (`pending.json`), and the lock `run` and `choose` share.
+- `src/music_tagger/serve.py`: the review page. It reads `pending.json` and runs `choose` for each button.
+- `src/music_tagger/notify.py`: ntfy notifications with buttons.
 - `src/music_tagger/report.py`: the HTML and CSV report.
 - `src/music_tagger/cli.py`: the commands.
 

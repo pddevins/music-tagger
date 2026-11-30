@@ -23,8 +23,9 @@ It's built to be run by you or by an AI coding agent (Claude Code, Codex, Cursor
 5. **`run`** is the nightly mode. It splits any whole-album images, then only looks at albums that are new or changed since the last run, applies the confident ones and lists the rest for review.
 6. **`mirror`** keeps a converted copy (MP3 V0 by default) of a lossless library in sync.
 7. **`split-cue`** splits whole-album images by hand, and **`check-rules`** validates a rules file and prints every setting in effect.
+8. **`serve`** runs a review page where you pick the release for albums that need review, and **`notify`** sends review items to [ntfy](https://ntfy.sh) with buttons for the simple picks. **`choose`** files one album as the release you pick; the page and buttons run it for you.
 
-**Picking a release.** An album usually has many releases on MusicBrainz (CD, vinyl, digital, reissues) that score about the same. Among those, music-tagger takes the one with as many tracks as you have files, then the one whose disc count fits your files, then the oldest. A rip with no disc numbers is filed as the single-disc digital release, not as sides of a 3-LP vinyl. If the pick is wrong, pin the right one with `album_overrides: {"Folder": {musicbrainz_release: "<id>"}}`.
+**Picking a release.** An album usually has many releases on MusicBrainz (CD, vinyl, digital, reissues) that score about the same. Among those, music-tagger takes the one with as many tracks as you have files, then the one whose disc count fits your files, then the oldest. A rip with no disc numbers is filed as the single-disc digital release, not as sides of a 3-LP vinyl. If the pick is wrong, choose another one on the [review page](#review-page-and-notification-buttons), or pin it in your rules with `album_overrides: {"Folder": {musicbrainz_release: "<id>"}}`.
 
 Matching uses [beets](https://beets.io)' autotagger as a library. beets never touches your files here; music-tagger does all the writing, and only after you've seen the plan.
 
@@ -100,18 +101,67 @@ music-tagger run ~/Music --incoming ~/Music-incoming --rules my-rules.yaml --app
 - New rips in `--incoming` get tagged and filed into the library. Whole-album images with a `.cue` sheet are split into tracks first (see below).
 - Albums you've edited since the last run get your rules re-applied.
 - Anything it isn't sure about is left alone and listed in `review.json`, with the reason. A medium-confidence album says which release it matched, what held it back, and whether other releases tied. For example: `medium confidence: matched Nine Inch Nails - The Fragile (2016, XW, Digital Media, definitive edition); score 0.123, needs 0.12 or lower to file automatically (mostly track titles and lengths); 3 releases of this album scored about the same; picked this one because its disc count fits the files`.
-- New rips that aren't filed come up for review again every night until they are. A library album in review is listed once, and again if you change it.
+- New rips that aren't filed come up for review again every night until they are, or until you pick a release or leave them on the review page. A library album in review is listed once, and again if you change it. The review page keeps every album that's still waiting, whichever night it was listed.
+- An album you've already picked a release for on the review page is filed as that release, with no review.
 - If MusicBrainz is down or busy, the album is listed as `MusicBrainz lookup failed` (never as "no match"), nothing is changed, and the next run tries it again.
 - A new rip whose file name is already taken in the library isn't filed. It's listed for review, so you can keep one copy and delete the other.
 - An album with a file that can't be read as audio (a truncated download, or a copy that came out zero-filled) is skipped and listed for review. Nothing in that folder is changed, and the rest of the run carries on. Copy the damaged file again and the next run picks the album up.
 - With `cue.archive_days` set, archived cue images older than that are deleted.
-- The last lines of output are `needs_review: N` and one `review:` line per album, ready to pipe into a notification (ntfy, email, Slack).
+- The last lines of output are `needs_review: N` and one `review:` line per album, ready to pipe into a notification (ntfy, email, Slack). For ntfy, `music-tagger notify` does it for you, with buttons (see below).
+- Only one `run` or `choose` works on a state folder at a time. A second one waits for the first (`STATE_DIR/lock`).
 
 Put the incoming folder outside the library, or name it `_Incoming` inside it, so it isn't scanned twice. For example, with cron:
 
 ```cron
 30 2 * * *  music-tagger run /srv/music --incoming /srv/music/_Incoming --rules /etc/music-tagger.yaml --apply
 ```
+
+## Review page and notification buttons
+
+When `run` can't decide on its own, you choose. Most of the time that's a tie between releases of the same album (the digital release or the 3-LP vinyl), and you can settle it from your phone without a terminal.
+
+**The page.** `music-tagger serve` runs a small web page that lists every album waiting for review. Each album shows why it stopped, then its candidate releases from MusicBrainz side by side: cover art, year, country, format, disc count, how many tracks it has for your files, how close each track's length is to yours, and a link to the release on MusicBrainz. The tool's pick is marked. Under each album:
+
+- **File as this** files the album as that release, the same way `run` would have with a pin in your rules.
+- **File with my own tags** files it without MusicBrainz, keeping your tags (like `album_overrides: as_is`).
+- **Leave it** takes it off the list and out of the notifications until its folder changes.
+
+Filing takes about a minute, because MusicBrainz allows 1 request a second. The page shows progress and the result. Every change goes into the same undo log as `run`, so `music-tagger undo` can put it back.
+
+**Notification buttons.** `music-tagger notify` sends one ntfy notification per album the last `run` listed for review (or one summary when there are more than 5). With `--review-url`, tapping a notification opens the page at that album. An album with candidate releases also gets up to 2 buttons, like **File: 2016 Digital** and **File: 1999 Vinyl x3**, which file it as that release straight from the notification. When it's done, the page sends a confirmation (`Filed: ...` or `Couldn't file: ...`) if you gave `serve` an `--ntfy` topic.
+
+```bash
+# the page (keep it running, e.g. as a systemd service)
+music-tagger serve ~/Music --incoming ~/Music/_Incoming --rules my-rules.yaml --state ~/.local/state/music-tagger \
+    --listen 0.0.0.0:8765 --url https://music.your-tailnet.ts.net:8443 --ntfy https://ntfy.sh/your-topic
+
+# after each nightly run
+music-tagger run ~/Music --incoming ~/Music/_Incoming --rules my-rules.yaml --state ~/.local/state/music-tagger --apply
+music-tagger notify --state ~/.local/state/music-tagger --ntfy https://ntfy.sh/your-topic --review-url https://music.your-tailnet.ts.net:8443
+```
+
+| Option | Default | What it does |
+|---|---|---|
+| `serve --listen` | `127.0.0.1:8765` | Address and port to listen on. `[::]:8765` answers on IPv6 and IPv4 |
+| `serve --url` | none | The page's address as your phone reaches it |
+| `serve --ntfy` | none | ntfy topic URL for a confirmation after each album filed from the page or a button |
+| `notify --review-url` | none | The page's address. Without it, notifications are text only |
+| `NTFY_TOKEN` (environment) | none | Access token, for an ntfy server that needs one |
+
+`serve` and `run` must use the same `--state` folder, and `serve` should get the same `--rules`, `--incoming` and network flags (`--no-fingerprint`, `--no-lastfm`) as your nightly `run`.
+
+**What it remembers.** Your picks are saved in `STATE_DIR/choices.json`, keyed by album folder, and they act like `album_overrides`. When an album is filed, its pick moves with it, so a later rescan of that album still uses the release you chose. A pin in your rules file always wins over a pick from the page. The albums waiting for a decision are in `STATE_DIR/pending.json`.
+
+**By hand.** `choose` is what the page runs, and it works on its own too:
+
+```bash
+music-tagger choose "/srv/music/_Incoming/Some Album" --release <MusicBrainz release ID> --library /srv/music --incoming /srv/music/_Incoming --rules my-rules.yaml --state STATE_DIR
+music-tagger choose "Artist/Album" --keep-tags ...     # or --leave
+```
+
+It refuses (and changes nothing) when MusicBrainz doesn't return the release you picked for those files, or when your rules file pins a different one. If MusicBrainz is down, your pick is saved and the next `run` files the album.
+
+**Keep the page private.** It moves files. Run it on your home network, or behind a private network like [Tailscale](https://tailscale.com) (`tailscale serve` gives it an HTTPS address only your devices can reach), never on the open internet. Opening it needs the secret in `STATE_DIR/serve-token`: notification links carry it, and the page then keeps it in a cookie. Each notification button carries its own one-off code instead, which only files that album as that release. If a link is ever exposed, delete `serve-token` and restart `serve` to make a new one.
 
 ## Whole-album images (.cue)
 
@@ -164,6 +214,7 @@ Run it after `run` in the same nightly job. It only removes files it created, an
 - `apply` never overwrites an existing file. Collisions are reported as errors, and `run` lists them for review.
 - Splitting a cue image never changes the image. It's only archived (or deleted) after the new tracks are verified sample for sample.
 - `mirror` only removes files it created.
+- The review page and notification buttons file albums through `choose`, which logs every change for `undo` like `apply` does. The page only answers with its secret, and each button only does the one thing it says.
 - Still, back up before your first `apply`. A filesystem snapshot is ideal.
 
 ## Data sources

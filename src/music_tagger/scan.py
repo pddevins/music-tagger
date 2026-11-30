@@ -134,7 +134,7 @@ class Scanner:
         try:
             proposal = tag_album(Source.from_items(items), search_ids=[release_id] if release_id else [])
             rec["recommendation"] = str(proposal.recommendation)
-            rec["candidates"] = [_album(m) for m in proposal.candidates[:3]]
+            rec["candidates"] = [_album(m) for m in proposal.candidates[:5]]
         except Exception as e:
             rec["error"] = f"{type(e).__name__}: {e}"[:300]
             rec["candidates"] = []
