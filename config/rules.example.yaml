@@ -81,7 +81,8 @@ year: fill
 matching:
   # MusicBrainz match distance (0 = perfect, 1 = unrelated). Worse than max_distance = no match.
   max_distance: 0.25
-  # At or below this, the match counts as high confidence.
+  # At or below this, the match counts as high confidence. Releases of the same album that score about the same are
+  # decided by track count, then disc count, then the oldest; pin one with album_overrides if that's wrong.
   high_confidence: 0.12
   # If a different album scores within this margin of the best one, it's flagged for review instead.
   rival_margin: 0.05

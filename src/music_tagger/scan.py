@@ -6,6 +6,7 @@ audio fingerprints when available). Never writes to music files. Output: one JSO
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import time
@@ -125,6 +126,11 @@ class Scanner:
         for it in items:
             rec["files"].append({"path": _ser(it.path), **{k: _ser(it.get(k)) for k in FIELDS}})
             rec["files"][-1]["genre"] = item_genre(it)
+        # beets logs MusicBrainz failures (HTTP 502, timeouts) and carries on with no candidates. Catch
+        # those so an outage isn't mistaken for "this album isn't on MusicBrainz".
+        errors = _ErrorLog()
+        beets_log = logging.getLogger("beets")
+        beets_log.addHandler(errors)
         try:
             proposal = tag_album(Source.from_items(items), search_ids=[release_id] if release_id else [])
             rec["recommendation"] = str(proposal.recommendation)
@@ -132,6 +138,12 @@ class Scanner:
         except Exception as e:
             rec["error"] = f"{type(e).__name__}: {e}"[:300]
             rec["candidates"] = []
+        finally:
+            beets_log.removeHandler(errors)
+        mb = [msg for msg in errors.messages if "musicbrainz" in msg.lower()]
+        if mb:
+            rec["lookup_failed"] = True
+            rec["error"] = f"MusicBrainz lookup failed ({_short_error(mb[0])})"
         aa = items[0].albumartist or items[0].artist
         rec["lastfm_album"] = self._lastfm("album", aa, items[0].album)
         rec["lastfm_artist"] = self._lastfm("artist", aa)
@@ -139,6 +151,27 @@ class Scanner:
         if top and top.get("artist") and top["artist"].lower() != (aa or "").lower() and not top.get("va"):
             rec["lastfm_artist_mb"] = self._lastfm("artist", top["artist"])
         return rec
+
+
+class _ErrorLog(logging.Handler):
+    def __init__(self):
+        super().__init__(level=logging.ERROR)
+        self.messages = []
+
+    def emit(self, record):
+        try:
+            self.messages.append(record.getMessage())
+        except Exception:
+            pass
+
+
+def _short_error(msg: str) -> str:
+    """'Error in 'MusicBrainz.album_for_id': 502 Server Error: Bad Gateway for url: ...' -> '502 Server Error: Bad Gateway'."""
+    msg = msg.split("': ", 1)[-1] if msg.startswith("Error in '") else msg.split(": ", 1)[-1]
+    msg = msg.split(" for url:", 1)[0]
+    if "Max retries exceeded" in msg or "Connection" in msg:
+        return "couldn't connect"
+    return msg[:120]
 
 
 class UnreadableFiles(Exception):

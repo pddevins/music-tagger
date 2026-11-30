@@ -62,6 +62,7 @@ music-tagger run LIBRARY --incoming INCOMING --rules RULES --state STATE_DIR --a
 ```
 
 - **What it changes:** it only applies albums that are high confidence (per `matching.auto_apply`) and have no review flags. Everything else is listed in `STATE_DIR/review.json` and in the `review:` output lines.
+- **Acting on a review line:** the reason says what to do. `medium confidence: matched ...` names the release it picked and why it stopped: check that release, then apply the plan for that folder (`apply STATE_DIR/runs/<run>/plan-incoming.json --only FOLDER`) or pin the right release in `album_overrides`. `can't be read as audio` means the user has to copy the file again. `MusicBrainz lookup failed` fixes itself on the next run.
 - **Notifications:** wire `needs_review: N` into whatever the user uses (ntfy, email, a chat webhook) and schedule it with cron or a systemd timer.
 
 Whole-album images (one file plus a `.cue` sheet) are split into tracks by `run` before tagging, then named from MusicBrainz (`cue.prefer_musicbrainz`), and filed automatically when every track length matches the release (`cue.length_tolerance`). To do it on its own, use `music-tagger split-cue FOLDER --dry-run` first, then without `--dry-run`. If a split fails verification the image is left untouched and the folder shows up for review: tell the user, don't split it another way.

@@ -24,6 +24,8 @@ It's built to be run by you or by an AI coding agent (Claude Code, Codex, Cursor
 6. **`mirror`** keeps a converted copy (MP3 V0 by default) of a lossless library in sync.
 7. **`split-cue`** splits whole-album images by hand, and **`check-rules`** validates a rules file and prints every setting in effect.
 
+**Picking a release.** An album usually has many releases on MusicBrainz (CD, vinyl, digital, reissues) that score about the same. Among those, music-tagger takes the one with as many tracks as you have files, then the one whose disc count fits your files, then the oldest. A rip with no disc numbers is filed as the single-disc digital release, not as sides of a 3-LP vinyl. If the pick is wrong, pin the right one with `album_overrides: {"Folder": {musicbrainz_release: "<id>"}}`.
+
 Matching uses [beets](https://beets.io)' autotagger as a library. beets never touches your files here; music-tagger does all the writing, and only after you've seen the plan.
 
 ## Install
@@ -97,7 +99,9 @@ music-tagger run ~/Music --incoming ~/Music-incoming --rules my-rules.yaml --app
 
 - New rips in `--incoming` get tagged and filed into the library. Whole-album images with a `.cue` sheet are split into tracks first (see below).
 - Albums you've edited since the last run get your rules re-applied.
-- Anything low-confidence is left alone and listed in `review.json`.
+- Anything it isn't sure about is left alone and listed in `review.json`, with the reason. A medium-confidence album says which release it matched, what held it back, and whether other releases tied. For example: `medium confidence: matched Nine Inch Nails - The Fragile (2016, XW, Digital Media, definitive edition); score 0.123, needs 0.12 or lower to file automatically (mostly track titles and lengths); 3 releases of this album scored about the same; picked this one because its disc count fits the files`.
+- New rips that aren't filed come up for review again every night until they are. A library album in review is listed once, and again if you change it.
+- If MusicBrainz is down or busy, the album is listed as `MusicBrainz lookup failed` (never as "no match"), nothing is changed, and the next run tries it again.
 - A new rip whose file name is already taken in the library isn't filed. It's listed for review, so you can keep one copy and delete the other.
 - An album with a file that can't be read as audio (a truncated download, or a copy that came out zero-filled) is skipped and listed for review. Nothing in that folder is changed, and the rest of the run carries on. Copy the damaged file again and the next run picks the album up.
 - With `cue.archive_days` set, archived cue images older than that are deleted.

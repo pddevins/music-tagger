@@ -315,3 +315,64 @@ def test_cue_options_can_be_turned_off(tmp_path):
     r.cfg["cue"].update(prefer_musicbrainz=False, length_tolerance=None)
     al = plan(r, _cue_album(tmp_path), "/lib", cue_dirs={"In/Album"})["albums"][0]
     assert al["confidence"] == "medium" and al["files"][1]["tags"]["title"] == "The Mission 'M Is for Milla Mix'"
+
+
+def test_tied_releases_prefer_the_one_whose_disc_count_fits():
+    """A digital rip with no disc numbers isn't filed as the 3-LP vinyl just because the vinyl is older."""
+    from music_tagger.plan import disc_count
+    digital = cand(0.12, year=2016, tracks=25, mediums=1, media="Digital Media")
+    vinyl = cand(0.12, year=1999, tracks=25, mediums=3, media='12" Vinyl')
+    assert choose([digital, vinyl], 25, M, discs=1)[0] is digital
+    assert choose([digital, vinyl], 25, M, discs=3)[0] is vinyl
+    assert choose([digital, vinyl], 25, M)[0] is vinyl              # no disc info: oldest, as before
+    short = cand(0.12, year=1990, tracks=24, mediums=1)
+    assert choose([short, vinyl], 25, M, discs=1)[0] is vinyl         # track count still comes first
+    assert disc_count([{"disc": None}, {"disc": 0}]) == 1
+    assert disc_count([{"disc": 1}, {"disc": 2}]) == 2
+    assert disc_count([{"disc": 2, "disctotal": None}]) == 2          # one file from disc 2
+    assert disc_count([{"disc": 1, "disctotal": 3}]) == 3
+
+
+def test_review_reason_says_what_matched_and_why_it_stopped():
+    from music_tagger.plan import _choose, review_reason
+    vinyl = cand(0.1229, year=1999, tracks=25, mediums=3, media='12" Vinyl', country="GB",
+                 penalties={"tracks": 0.1059, "data_source": 0.0169})
+    digital = cand(0.1229, year=2016, tracks=25, mediums=1, media="Digital Media", country="XW",
+                   albumdisambig="definitive edition", penalties={"tracks": 0.1059, "data_source": 0.0169})
+    best, conf, _, tied = _choose([vinyl, digital], 25, M, discs=1)
+    why = review_reason(best, tied, 25, 1, M)
+    assert conf == "medium" and best is digital
+    assert why.startswith("medium confidence: matched A - X (2016, XW, Digital Media, definitive edition)")
+    assert "score 0.123, needs 0.12 or lower to file automatically (mostly track titles and lengths)" in why
+    assert "2 releases of this album scored about the same; picked this one because its disc count fits the files" in why
+    best, _, _, tied = _choose([vinyl, digital], 25, M, discs=3)
+    assert "(1999, GB, 12\" Vinyl, 3 discs)" in review_reason(best, tied, 25, 3, M)
+    part = cand(0.05, tracks=12, penalties={"missing_tracks": 0.3})
+    best, conf, _, tied = _choose([part], 10, M)
+    why = review_reason(best, tied, 10, 1, M)
+    assert conf == "medium" and "only 10 of its 12 tracks are here" in why and "score" not in why and "tied" not in why
+
+
+def test_plan_puts_the_review_reason_on_medium_albums(tmp_path):
+    files = [f("/in/01.flac", title="One", track=1), f("/in/02.flac", title="Two", track=2)]
+    rel = release({"/in/01.flac": t("One", 1), "/in/02.flac": t("Two", 2)}, distance=0.15, penalties={"tracks": 0.15})
+    al = plan(R.load(None), _scan(tmp_path, files, [rel]), "/in")["albums"][0]
+    assert al["confidence"] == "medium" and "mostly track titles and lengths" in al["review_reason"]
+    rel["distance"] = 0.05
+    assert plan(R.load(None), _scan(tmp_path, files, [rel]), "/in")["albums"][0]["review_reason"] is None
+
+
+def test_musicbrainz_outage_is_flagged_not_called_unmatched(tmp_path):
+    files = [f("/in/01.flac", title="One", track=1)]
+    al = plan(R.load(None), _scan(tmp_path, files, [], lookup_failed=True,
+                                  error="MusicBrainz lookup failed (502 Server Error: Bad Gateway)"), "/in")["albums"][0]
+    assert al["lookup_failed"] and not al["auto"]
+    assert al["flags"][0].startswith("MusicBrainz lookup failed (502 Server Error: Bad Gateway). MusicBrainz is probably down")
+    assert "no MusicBrainz candidates" not in al["flags"]
+
+
+def test_short_error():
+    from music_tagger.scan import _short_error
+    assert _short_error("Error in 'MusicBrainz.album_for_id': 502 Server Error: Bad Gateway for url: https://x") == "502 Server Error: Bad Gateway"
+    assert _short_error("Error in 'MusicBrainz.album_for_id': HTTPConnectionPool(host='x', port=9): Max retries exceeded") == "couldn't connect"
+    assert _short_error("Error searching MusicBrainz: 503 Server Error: Service Unavailable for url: y") == "503 Server Error: Service Unavailable"

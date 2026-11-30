@@ -43,28 +43,83 @@ def effective_distance(c: dict, m: dict) -> float:
     return round(max(d, 0.0), 4)
 
 
-def choose(cands: list, nfiles: int, m: dict):
+def choose(cands: list, nfiles: int, m: dict, discs: int | None = None):
     """Pick the MusicBrainz release to use. Returns (release, confidence, reason_if_none)."""
+    best, conf, why, _ = _choose(cands, nfiles, m, discs)
+    return best, conf, why
+
+
+def _choose(cands: list, nfiles: int, m: dict, discs: int | None = None):
+    """choose(), plus the releases that tied with the pick. Among releases of the same album that score
+    about the same, the one with as many tracks as there are files wins, then the one whose disc count
+    fits the files (`discs`: how many discs the files say the album has), then the oldest."""
     if not cands:
-        return None, None, "no MusicBrainz candidates"
+        return None, None, "no MusicBrainz candidates", []
     ranked = sorted(cands, key=lambda c: effective_distance(c, m))
     top = ranked[0]
     top_d = effective_distance(top, m)
     if top_d > m["max_distance"]:
-        return None, None, f"best MusicBrainz match is too different (distance {top_d})"
+        return None, None, f"best MusicBrainz match is too different (distance {top_d})", []
     same_name = lambda c: norm(c.get("artist")) == norm(top.get("artist")) and norm(c.get("album")) == norm(top.get("album"))
     rivals = [c for c in ranked[1:] if c.get("releasegroup_id") != top.get("releasegroup_id") and not same_name(c)
               and effective_distance(c, m) - top_d < m["rival_margin"]]
     if rivals:
         r = rivals[0]
         return None, None, (f"two different albums match about equally ({top['artist']} - {top['album']} "
-                            f"vs {r['artist']} - {r['album']})")
+                            f"vs {r['artist']} - {r['album']})"), []
     tied = [c for c in ranked if (c.get("releasegroup_id") == top.get("releasegroup_id") or same_name(c))
             and effective_distance(c, m) - top_d <= 0.02]
-    best = sorted(tied, key=lambda c: (c["tracks"] != nfiles, c.get("year") or 9999))[0]
+    tied.sort(key=lambda c: (c["tracks"] != nfiles, discs is not None and (c.get("mediums") or 1) != discs,
+                             c.get("year") or 9999))
+    best = tied[0]
     partial = best["tracks"] > nfiles
     conf = "high" if top_d <= m["high_confidence"] and not partial else "medium"
-    return best, conf, None
+    return best, conf, None, tied
+
+
+def disc_count(files: list) -> int:
+    """How many discs the files say their album has: 1 when they carry no disc numbers."""
+    nums = {int(f.get("disc") or 0) for f in files} - {0}
+    total = max((int(f.get("disctotal") or 0) for f in files), default=0)
+    return max(len(nums), max(nums, default=0), total, 1)
+
+
+PENALTY_NAMES = {"tracks": "track titles and lengths", "album": "album name", "artist": "artist name",
+                 "unmatched_tracks": "files that aren't on the release", "missing_tracks": "missing tracks",
+                 "media": "media type", "mediums": "disc count", "year": "year", "country": "country",
+                 "label": "label", "catalognum": "catalog number", "albumdisambig": "edition"}
+
+
+def release_desc(c: dict) -> str:
+    """'2016, XW, Digital Media, definitive edition' or '1999, GB, 12" Vinyl, 3 discs'."""
+    bits = [str(c.get("year") or ""), c.get("country") or "", c.get("media") or "",
+            f"{c['mediums']} discs" if (c.get("mediums") or 1) > 1 else "", c.get("albumdisambig") or ""]
+    return ", ".join(b for b in bits if b)
+
+
+def review_reason(best: dict, tied: list, nfiles: int, discs: int, m: dict) -> str:
+    """Why a medium-confidence album wasn't filed automatically, in a line short enough for a phone."""
+    d = effective_distance(best, m)
+    out = [f"medium confidence: matched {best['artist']} - {best['album']} ({release_desc(best)})"]
+    if best["tracks"] > nfiles:
+        out.append(f"only {nfiles} of its {best['tracks']} tracks are here")
+    if d > m["high_confidence"]:
+        # data_source is the same for every MusicBrainz release; partial_albums leaves the other two out of the score
+        ignore = {"data_source", "source"} | ({"missing_tracks", "album_id"} if m.get("partial_albums", True) else set())
+        pens = {k: v for k, v in (best.get("penalties") or {}).items() if k not in ignore}
+        worst = max(pens, key=pens.get) if pens else None
+        out.append(f"score {d:.3f}, needs {m['high_confidence']:g} or lower to file automatically"
+                   + (f" (mostly {PENALTY_NAMES.get(worst, worst.replace('_', ' '))})" if worst else ""))
+    if len(tied) > 1:
+        if best["tracks"] == nfiles and any(c["tracks"] != nfiles for c in tied[1:]):
+            basis = "its track count fits the files"
+        elif any((c.get("mediums") or 1) != discs for c in tied[1:]) and (best.get("mediums") or 1) == discs:
+            basis = "its disc count fits the files"
+        else:
+            basis = "it's the oldest"
+        out.append(f"{len(tied)} releases of this album scored about the same; picked this one because {basis}")
+    out.append("pin a release with album_overrides: musicbrainz_release if it's the wrong one")
+    return "; ".join(out)
 
 
 def feat_title(title: str, credit: str | None, albumartist: str) -> str:
@@ -167,7 +222,11 @@ def plan_album(rules: Rules, rec: dict, root: str, taken: set, dest_root: str | 
         return plan_as_is(rules, rec, root, taken, dest_root, ov)
     a, c, fcfg = rules["artists"], rules["compilations"], rules["files"]
     fill_only = rules["fill_only"] and not ov.get("replace_tags")
-    best, conf, why_not = choose(rec.get("candidates", []), len(files), rules["matching"])
+    discs = disc_count(files)
+    best, conf, why_not, tied = _choose(rec.get("candidates", []), len(files), rules["matching"], discs)
+    if rec.get("lookup_failed"):
+        why_not = (f"{rec.get('error') or 'MusicBrainz lookup failed'}. MusicBrainz is probably down or busy: "
+                   "nothing was changed, and the next run tries again")
     flags = [why_not] if why_not else []
     notes = []
     if best and best["tracks"] > len(files):
@@ -332,6 +391,7 @@ def plan_album(rules: Rules, rec: dict, root: str, taken: set, dest_root: str | 
         out_files.append({"path": f["path"], "new_path": new_path, "changes": changes, "tags": new})
     auto_level = rules["matching"]["auto_apply"]
     auto = not flags and (auto_level == "medium" and conf in ("high", "medium") or auto_level == "high" and conf == "high")
+    why_review = review_reason(best, tied, len(files), discs, rules["matching"]) if best and conf == "medium" else None
     return {
         "dir": rec["dir"], "signature": rec.get("signature"),
         "new_dir": os.path.dirname(out_files[0]["new_path"]) if out_files else None,
@@ -341,6 +401,7 @@ def plan_album(rules: Rules, rec: dict, root: str, taken: set, dest_root: str | 
         "confidence": conf or "none", "auto": auto, "compilation": bool(comp),
         "albumartist": aa, "albumartist_rule": aa_why, "genre": genre, "genre_from": f"{gsrc}: {graw}" if genre else "",
         "year": year, "year_note": year_note, "flags": flags, "notes": notes, "files": out_files,
+        "review_reason": why_review, "lookup_failed": bool(rec.get("lookup_failed")),
     }
 
 

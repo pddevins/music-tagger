@@ -91,7 +91,10 @@ def cmd_run(a):
     os.makedirs(a.state, exist_ok=True)
     sig_path = os.path.join(a.state, "signatures.json")
     sigs = json.load(open(sig_path)) if os.path.exists(sig_path) else {}
-    run_dir = os.path.join(a.state, "runs", time.strftime("%Y%m%d-%H%M%S"))
+    run_dir = base = os.path.join(a.state, "runs", time.strftime("%Y%m%d-%H%M%S"))
+    n = 2
+    while os.path.exists(run_dir):  # two runs in the same second
+        run_dir, n = f"{base}-{n}", n + 1
     os.makedirs(run_dir)
     review, applied = [], {}
 
@@ -128,7 +131,8 @@ def cmd_run(a):
         for al in p["albums"]:
             done = a.apply and al["auto"]
             if not done and (al["flags"] or not al["auto"]):
-                review.append({"folder": os.path.join(root, al["dir"]), "why": al["flags"] or [f"{al['confidence']} confidence"]})
+                review.append({"folder": os.path.join(root, al["dir"]), "why": al["flags"] or [
+                    al.get("review_reason") or f"{al['confidence']} confidence"]})
             if done:
                 stuck = [f for f in al["files"] if f["new_path"] != f["path"] and os.path.exists(f["path"])
                          and os.path.exists(f["new_path"]) and r["files"]["mode"] == "move"]
@@ -138,6 +142,10 @@ def cmd_run(a):
                     review.append({"folder": os.path.join(root, al["dir"]), "why": [
                         f"{len(stuck)} file(s) not filed because the library already has a file with the same name, "
                         f"e.g. {os.path.relpath(stuck[0]['new_path'], dest or root)}: keep one copy and delete the other"]})
+            # Remember the album only once it's settled. A failed lookup is retried, and a new rip that
+            # wasn't filed stays on the list (and in the notification) until it is.
+            if al.get("lookup_failed") or (dest is not None and not done):
+                continue
             target = al["new_dir"] if done else os.path.join(root, al["dir"])
             files = [f for f in sorted(os.listdir(target)) if os.path.isfile(os.path.join(target, f))] if os.path.isdir(target) else []
             audio = [os.path.join(target, f) for f in files if os.path.splitext(f)[1].lower() in (".flac", ".mp3", ".m4a", ".ogg", ".opus")]
